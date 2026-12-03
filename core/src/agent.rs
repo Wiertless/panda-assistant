@@ -1,6 +1,6 @@
 //! The chat loop: send messages, run the tools the model asks for, repeat.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -417,6 +417,9 @@ pub struct Agent {
     /// Asked every time, never "Always Allow".
     pub always_ask: Arc<HashSet<String>>,
     pub ctx_tokens: usize,
+    /// Models FLM serves with a smaller context than ours (flm::model_ctx_caps): a hand-off
+    /// to one fits its prompt to that, routing tools like the small model.
+    pub ctx_caps: Arc<BTreeMap<String, u32>>,
     /// Compaction: messages before `compacted` are replaced by `summary`.
     pub summary: String,
     pub compacted: usize,
@@ -512,6 +515,7 @@ impl Agent {
             always_allow: Arc::new(Mutex::new(HashSet::new())),
             always_ask: Arc::new(["run_command".to_string()].into()),
             ctx_tokens: 8192,
+            ctx_caps: Arc::new(BTreeMap::new()),
             summary: String::new(),
             compacted: 0,
             helper_holds: false,
@@ -892,7 +896,14 @@ impl Agent {
 
     fn helper(&self, model: &str) -> Agent {
         let mut h = self.clone();
-        h.route_tools = false; // the bigger model has room for every tool
+        // The bigger model has room for every tool, unless FLM caps its context.
+        match self.ctx_caps.get(model) {
+            Some(&cap) => {
+                h.ctx_tokens = h.ctx_tokens.min(cap as usize);
+                h.route_tools = cap < crate::flm::ALL_TOOLS_CTX_LEN;
+            }
+            None => h.route_tools = false,
+        }
         h.model = model.into();
         h.use_tools = true;
         h.messages = vec![];
@@ -2389,6 +2400,20 @@ mod tests {
         a.quick_confirm = false; // most tests script the answer after a tool; quick_confirm_ends_a_one_action_turn turns it on
         a.machine = Some("About this computer: test".into());
         a
+    }
+
+    #[test]
+    fn a_capped_hand_off_model_routes_tools_and_fits_its_context() {
+        let flm = FakeFlm::start(vec![]);
+        let mut a = agent(&flm);
+        a.ctx_tokens = 16384;
+        a.ctx_caps = Arc::new([("inkling-2:mini".to_string(), 8192)].into());
+        let h = a.helper("inkling-2:mini");
+        assert!(h.route_tools);
+        assert_eq!(h.ctx_tokens, 8192);
+        let h = a.helper("qwen3.5:9b");
+        assert!(!h.route_tools, "uncapped: every tool");
+        assert_eq!(h.ctx_tokens, 16384);
     }
 
     #[test]

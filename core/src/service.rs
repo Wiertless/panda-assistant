@@ -408,6 +408,7 @@ impl Shared {
         let me = Arc::downgrade(self);
         agent.sees = Arc::new(move |m| me.upgrade().is_some_and(|s| s.model_sees(m)));
         agent.vision_model = flm::pick_vision_model(&models, &cfg.model, None);
+        agent.ctx_caps = Arc::new(flm::model_ctx_caps());
         agent.smarter_model = match cfg.smarter_model.as_str() {
             "off" => None,
             "auto" => flm::pick_smarter_model(&models, &cfg.model, None),
