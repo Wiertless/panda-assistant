@@ -395,7 +395,7 @@ fn find_model_list() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-/// Context caps from FLM's model_list.json ("local_max_context": an FLM build that serves
+/// Context caps from FLM's model_list.json ("max_context_length": an FLM build that serves
 /// that model with at most this many tokens, whatever --ctx-len says).
 pub fn model_ctx_caps() -> BTreeMap<String, u32> {
     find_model_list()
@@ -411,7 +411,7 @@ pub fn parse_model_ctx_caps(json_text: &str) -> BTreeMap<String, u32> {
     };
     for (family, sizes) in config.get("models").and_then(Value::as_object).into_iter().flatten() {
         for (size, info) in sizes.as_object().into_iter().flatten() {
-            if let Some(cap) = info.get("local_max_context").and_then(Value::as_u64).filter(|c| *c > 0) {
+            if let Some(cap) = info.get("max_context_length").and_then(Value::as_u64).filter(|c| *c > 0) {
                 out.insert(format!("{family}:{size}"), cap as u32);
             }
         }
@@ -2046,7 +2046,7 @@ mod tests {
         );
         assert_eq!(labels["qwen3.5:9b"], ["vision", "tool-calling"]);
         let caps = parse_model_ctx_caps(
-            r#"{"models": {"inkling-2": {"mini": {"local_max_context": 8192}}, "qwen3.5": {"9b": {}}}}"#,
+            r#"{"models": {"inkling-2": {"mini": {"max_context_length": 8192}}, "qwen3.5": {"9b": {}}}}"#,
         );
         assert_eq!(caps.get("inkling-2:mini"), Some(&8192));
         assert_eq!(caps.get("qwen3.5:9b"), None);
