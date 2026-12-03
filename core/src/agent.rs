@@ -1,6 +1,6 @@
 //! The chat loop: send messages, run the tools the model asks for, repeat.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -417,6 +417,9 @@ pub struct Agent {
     /// Asked every time, never "Always Allow".
     pub always_ask: Arc<HashSet<String>>,
     pub ctx_tokens: usize,
+    /// Models FLM serves with a smaller context than ours (flm::model_ctx_caps): a hand-off
+    /// to one fits its prompt to that, routing tools like the small model.
+    pub ctx_caps: Arc<BTreeMap<String, u32>>,
     /// Compaction: messages before `compacted` are replaced by `summary`.
     pub summary: String,
     pub compacted: usize,
@@ -512,6 +515,7 @@ impl Agent {
             always_allow: Arc::new(Mutex::new(HashSet::new())),
             always_ask: Arc::new(["run_command".to_string()].into()),
             ctx_tokens: 8192,
+            ctx_caps: Arc::new(BTreeMap::new()),
             summary: String::new(),
             compacted: 0,
             helper_holds: false,
@@ -892,7 +896,14 @@ impl Agent {
 
     fn helper(&self, model: &str) -> Agent {
         let mut h = self.clone();
-        h.route_tools = false; // the bigger model has room for every tool
+        // The bigger model has room for every tool, unless FLM caps its context.
+        match self.ctx_caps.get(model) {
+            Some(&cap) => {
+                h.ctx_tokens = h.ctx_tokens.min(cap as usize);
+                h.route_tools = cap < crate::flm::ALL_TOOLS_CTX_LEN;
+            }
+            None => h.route_tools = false,
+        }
         h.model = model.into();
         h.use_tools = true;
         h.messages = vec![];
@@ -1219,6 +1230,16 @@ impl Agent {
                     "content": PLAN_LEFT.replace("{left}", &left.join("; "))}));
                 continue;
             }
+            // Small models summarise search results and drop the links: give them back.
+            if calls.is_empty()
+                && !self.cancelled()
+                && !content.trim().is_empty()
+                && !content.contains("http")
+                && let Some(links) = turn.links()
+            {
+                cb.text(&links);
+                assistant["content"] = json!(format!("{content}{links}"));
+            }
             self.messages.push(assistant);
             if calls.is_empty() || self.cancelled() {
                 return Ok(());
@@ -1277,6 +1298,7 @@ impl Agent {
                     self.activate(own);
                 }
                 if !result.starts_with("Error") {
+                    turn.note_links(&call.name, &result);
                     turn.done.push(call.name.clone());
                     // A step done: tick the first open one naming this tool (no extra round to tick).
                     let i = self
@@ -2125,9 +2147,63 @@ struct Turn {
     plan_checked: bool,
     plan_note_at: Option<usize>,
     was_forced: bool,
+    /// Pages read and search hits this turn (title, URL), linked if the answer gives none.
+    pages: Vec<(String, String)>,
+    hits: Vec<(String, String)>,
 }
 
 impl Turn {
+    fn note_links(&mut self, tool: &str, result: &str) {
+        let clean = |t: &str| t.replace(['[', ']'], "").trim().to_string();
+        match tool {
+            // "Title\nhttps://…\n\ntext", or "https://…\n\ntext" without a title.
+            "read_web_page" => {
+                let mut lines = result.lines();
+                let first = lines.next().unwrap_or("");
+                let (title, url) = if first.starts_with("http") {
+                    (first, first)
+                } else {
+                    (first, lines.next().unwrap_or(""))
+                };
+                if url.starts_with("http") && !self.pages.iter().any(|(_, u)| u == url) {
+                    self.pages.push((clean(title), url.to_string()));
+                }
+            }
+            // "1. Title - https://…" lines.
+            "web_search" if result.starts_with("Results from") => {
+                for line in result.lines() {
+                    if let Some((head, url)) = line.rsplit_once(" - ")
+                        && url.starts_with("http")
+                        && let Some((n, title)) = head.split_once(". ")
+                        && n.chars().all(|c| c.is_ascii_digit())
+                    {
+                        self.hits.push((clean(title), url.to_string()));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The pages read, or else the top three hits, as a Markdown list after the answer.
+    fn links(&self) -> Option<String> {
+        let links = if self.pages.is_empty() {
+            &self.hits[..self.hits.len().min(3)]
+        } else {
+            &self.pages[..]
+        };
+        (!links.is_empty()).then(|| {
+            links.iter().fold(String::from("\n"), |mut s, (t, u)| {
+                s += &if t.is_empty() {
+                    format!("\n- {u}")
+                } else {
+                    format!("\n- [{t}]({u})")
+                };
+                s
+            })
+        })
+    }
+
     /// The finishing tools for a lookup that ran and wasn't followed up.
     fn unfinished(&self) -> Option<Vec<String>> {
         let (i, lookup) = self
@@ -2324,6 +2400,20 @@ mod tests {
         a.quick_confirm = false; // most tests script the answer after a tool; quick_confirm_ends_a_one_action_turn turns it on
         a.machine = Some("About this computer: test".into());
         a
+    }
+
+    #[test]
+    fn a_capped_hand_off_model_routes_tools_and_fits_its_context() {
+        let flm = FakeFlm::start(vec![]);
+        let mut a = agent(&flm);
+        a.ctx_tokens = 16384;
+        a.ctx_caps = Arc::new([("inkling-2:mini".to_string(), 8192)].into());
+        let h = a.helper("inkling-2:mini");
+        assert!(h.route_tools);
+        assert_eq!(h.ctx_tokens, 8192);
+        let h = a.helper("qwen3.5:9b");
+        assert!(!h.route_tools, "uncapped: every tool");
+        assert_eq!(h.ctx_tokens, 16384);
     }
 
     #[test]
@@ -2978,6 +3068,58 @@ mod tests {
             "a safe tool asks after a web page: {log:?}"
         );
         assert!(log.contains(&"tool:send_text:false:Cancelled".to_string()));
+    }
+
+    #[test]
+    fn a_web_answer_without_links_gets_them() {
+        let _h = temp_home();
+        let search = || {
+            Tool::new(
+                "web_search",
+                "Search",
+                obj(json!({"query": {"type": "string"}}), &["query"]),
+                Risk::Safe,
+                |_, _| {
+                    Ok("Results from DuckDuckGo for 'x':\n\
+                        1. A - B [wiki] - https://a.pl\n   snippet\n\
+                        2. C - https://c.pl\n3. D - https://d.pl\n4. E - https://e.pl\n\
+                        Use read_web_page on a result for details."
+                        .into())
+                },
+                |_| "Search".into(),
+            )
+        };
+        for (reply, want) in [
+            (
+                "It's A.",
+                "It's A.\n\n- [A - B wiki](https://a.pl)\n- [C](https://c.pl)\n- [D](https://d.pl)",
+            ),
+            ("See https://a.pl", "See https://a.pl"),
+        ] {
+            let flm = FakeFlm::start(vec![
+                (200, tool_reply("web_search", r#"{"query": "x"}"#, "c1")),
+                (200, text_reply(reply)),
+            ]);
+            let mut tools = test_tools()();
+            tools.push(search());
+            let mut a = Agent::new(
+                Arc::new(FlmClient::new(&flm.url)),
+                "test-model",
+                Arc::new(move || tools.clone()),
+            );
+            a.reply_tool = false;
+            let rec = Rec::default();
+            a.ask("look up x", &rec, &[]).unwrap();
+            assert_eq!(a.messages.last().unwrap()["content"], want);
+            let shown: String = rec
+                .log
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|l| l.strip_prefix("text:"))
+                .collect();
+            assert_eq!(shown, want);
+        }
     }
 
     #[test]

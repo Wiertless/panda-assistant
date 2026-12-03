@@ -377,6 +377,8 @@ fn find_model_list() -> Option<PathBuf> {
         && let Some(dir) = real.parent()
     {
         candidates.push(dir.join("model_list.json"));
+        // a prefix install, or a wrapper script in ~/.local/bin: <prefix>/share/flm
+        candidates.push(dir.join("../share/flm/model_list.json"));
     }
     for dir in [
         "/usr/share/flm",
@@ -391,6 +393,30 @@ fn find_model_list() -> Option<PathBuf> {
         candidates.push(Path::new(dir).join("model_list.json"));
     }
     candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Context caps from FLM's model_list.json ("max_context_length": an FLM build that serves
+/// that model with at most this many tokens, whatever --ctx-len says).
+pub fn model_ctx_caps() -> BTreeMap<String, u32> {
+    find_model_list()
+        .and_then(|p| fs::read_to_string(p).ok())
+        .map(|s| parse_model_ctx_caps(&s))
+        .unwrap_or_default()
+}
+
+pub fn parse_model_ctx_caps(json_text: &str) -> BTreeMap<String, u32> {
+    let mut out = BTreeMap::new();
+    let Ok(config) = serde_json::from_str::<Value>(json_text) else {
+        return out;
+    };
+    for (family, sizes) in config.get("models").and_then(Value::as_object).into_iter().flatten() {
+        for (size, info) in sizes.as_object().into_iter().flatten() {
+            if let Some(cap) = info.get("max_context_length").and_then(Value::as_u64).filter(|c| *c > 0) {
+                out.insert(format!("{family}:{size}"), cap as u32);
+            }
+        }
+    }
+    out
 }
 
 /// Labels ("tool-calling", "single-turn", ...) from FLM's model_list.json.
@@ -2019,6 +2045,11 @@ mod tests {
             r#"{"models": {"qwen3.5": {"9b": {"label": ["vision", "tool-calling"]}}}}"#,
         );
         assert_eq!(labels["qwen3.5:9b"], ["vision", "tool-calling"]);
+        let caps = parse_model_ctx_caps(
+            r#"{"models": {"inkling-2": {"mini": {"max_context_length": 8192}}, "qwen3.5": {"9b": {}}}}"#,
+        );
+        assert_eq!(caps.get("inkling-2:mini"), Some(&8192));
+        assert_eq!(caps.get("qwen3.5:9b"), None);
         assert_eq!(strip_think("<think>plan</think>  Answer"), "Answer");
         assert_eq!(strip_think("Hi <think>unfinished"), "Hi ");
         let call = ToolCall {
