@@ -395,8 +395,11 @@ impl Shared {
         agent.cancel = self.cancel.clone();
         agent.web_enabled = cfg.web_search;
         agent.memory_enabled = cfg.memory;
-        agent.ctx_tokens = cfg.ctx_len as usize;
-        agent.route_tools = cfg.ctx_len < flm::ALL_TOOLS_CTX_LEN;
+        // FLM may serve this model with less context than asked (flm::model_ctx_caps)
+        let caps = flm::model_ctx_caps();
+        let ctx = caps.get(&cfg.model).map_or(cfg.ctx_len, |c| cfg.ctx_len.min(*c));
+        agent.ctx_tokens = ctx as usize;
+        agent.route_tools = ctx < flm::ALL_TOOLS_CTX_LEN;
         if cfg.thinking {
             agent.think_with_tools = Some(true);
         }
@@ -408,7 +411,7 @@ impl Shared {
         let me = Arc::downgrade(self);
         agent.sees = Arc::new(move |m| me.upgrade().is_some_and(|s| s.model_sees(m)));
         agent.vision_model = flm::pick_vision_model(&models, &cfg.model, None);
-        agent.ctx_caps = Arc::new(flm::model_ctx_caps());
+        agent.ctx_caps = Arc::new(caps);
         agent.smarter_model = match cfg.smarter_model.as_str() {
             "off" => None,
             "auto" => flm::pick_smarter_model(&models, &cfg.model, None),
