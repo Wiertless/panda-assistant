@@ -264,6 +264,20 @@ pub fn obj(props: Value, required: &[&str]) -> Value {
     json!({"type": "object", "properties": props, "required": required})
 }
 
+/// How many results the model asked for, under whatever name it used ("20 latest
+/// emails" comes as count, limit, n…), even where the schema has no such argument.
+pub fn arg_count(args: &Args, default: usize, max: usize) -> usize {
+    ["count", "limit", "n", "max_results", "number", "num_results", "top"]
+        .iter()
+        .find_map(|k| match args.get(*k) {
+            Some(Value::Number(n)) => n.as_f64(),
+            Some(Value::String(s)) => s.trim().parse::<f64>().ok(),
+            _ => None,
+        })
+        .filter(|n| *n >= 1.0)
+        .map_or(default, |n| (n as usize).min(max))
+}
+
 pub fn arg_str(args: &Args, key: &str) -> String {
     match args.get(key) {
         Some(Value::String(s)) => s.clone(),

@@ -11,10 +11,11 @@ use std::time::Duration;
 use base64::Engine;
 use regex::Regex;
 
-use crate::tool::{Args, Context, ToolError, ToolResult, arg_str};
+use crate::tool::{Args, Context, ToolError, ToolResult, arg_count, arg_str};
 
 const GOA: &str = "org.gnome.OnlineAccounts";
-const PER_ACCOUNT: usize = 5;
+/// Messages per page of search results.
+const PER_PAGE: usize = 10;
 const SNIPPET: usize = 300;
 
 struct Account {
@@ -240,6 +241,8 @@ pub struct Mail {
     pub from: String,
     pub subject: String,
     pub date: String,
+    /// Unix seconds from the Date header (0 if it didn't parse), to sort accounts together.
+    pub time: i64,
     pub text: String,
 }
 
@@ -247,10 +250,13 @@ pub struct Mail {
 fn parse_fetch(items: &[Item]) -> Vec<Mail> {
     static UID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"UID (\d+)").unwrap());
     let mut out: Vec<Mail> = vec![];
-    let mut head = String::new();
+    // Each message's headers and raw body, decoded once the whole response is in:
+    // a server may send the body before the headers it needs (Gmail did, which left
+    // base64 undecoded).
+    let mut raw: Vec<(String, Vec<u8>)> = vec![];
     for (line, lit) in items {
         if line.contains(" FETCH (") {
-            head.clear();
+            raw.push(Default::default());
             out.push(Mail {
                 uid: UID
                     .captures(line)
@@ -265,14 +271,21 @@ fn parse_fetch(items: &[Item]) -> Vec<Mail> {
         {
             m.uid = c[1].parse().unwrap_or(0);
         }
+        let Some(r) = raw.last_mut() else { continue };
         if line.contains("HEADER.FIELDS") {
-            head = String::from_utf8_lossy(lit).into_owned();
+            let head = String::from_utf8_lossy(lit).into_owned();
             m.from = decode_words(&header(&head, "from"));
             m.subject = decode_words(&header(&head, "subject"));
-            m.date = mail_date(&header(&head, "date"), &glib::TimeZone::local());
+            let date = header(&head, "date");
+            m.date = mail_date(&date, &glib::TimeZone::local());
+            m.time = mail_time(&date).map_or(0, |t| t.to_unix());
+            r.0 = head;
         } else if line.contains("BODY[TEXT]") {
-            m.text = body_text(&head, lit);
+            r.1 = lit.clone();
         }
+    }
+    for (m, (head, body)) in out.iter_mut().zip(&raw) {
+        m.text = body_text(head, body);
     }
     out
 }
@@ -469,33 +482,39 @@ fn fetch(imap: &mut Imap, uids: &[u32], bytes: usize) -> Result<Vec<Mail>, ToolE
 /// "Tue, 17 Nov 2026 07:48:16 -0000" as "Tuesday 2026-11-17 08:48" in `tz`, the
 /// same shape as the prompt's date line: small models misread raw RFC 2822 dates.
 fn mail_date(raw: &str, tz: &glib::TimeZone) -> String {
+    mail_time(raw)
+        .and_then(|t| {
+            t.to_timezone(tz)
+                .ok()?
+                .format("%A %Y-%m-%d %H:%M")
+                .ok()
+                .map(|s| s.to_string())
+        })
+        .unwrap_or_else(|| raw.to_string())
+}
+
+/// A Date header's moment.
+fn mail_time(raw: &str) -> Option<glib::DateTime> {
     static DATE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(\d{1,2}) ([A-Za-z]{3}) (\d{4}) (\d{1,2}):(\d{2})(?::(\d{2}))? ?([+-]\d{4}|UT|UTC|GMT)?").unwrap()
     });
     const MONTHS: [&str; 12] = [
         "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
     ];
-    let parsed = DATE.captures(raw).and_then(|c| {
-        let n = |i: usize| {
-            c.get(i)
-                .and_then(|m| m.as_str().parse::<i32>().ok())
-                .unwrap_or(0)
-        };
-        let month = MONTHS.iter().position(|m| c[2].eq_ignore_ascii_case(m))? as i32 + 1;
-        let zone = match c.get(7).map(|m| m.as_str()) {
-            Some(z) if z.starts_with(['+', '-']) => {
-                glib::TimeZone::new(Some(&format!("{}:{}", &z[..3], &z[3..])))
-            }
-            _ => glib::TimeZone::utc(),
-        };
-        let t = glib::DateTime::new(&zone, n(3), month, n(1), n(4), n(5), n(6) as f64).ok()?;
-        t.to_timezone(tz)
-            .ok()?
-            .format("%A %Y-%m-%d %H:%M")
-            .ok()
-            .map(|s| s.to_string())
-    });
-    parsed.unwrap_or_else(|| raw.to_string())
+    let c = DATE.captures(raw)?;
+    let n = |i: usize| {
+        c.get(i)
+            .and_then(|m| m.as_str().parse::<i32>().ok())
+            .unwrap_or(0)
+    };
+    let month = MONTHS.iter().position(|m| c[2].eq_ignore_ascii_case(m))? as i32 + 1;
+    let zone = match c.get(7).map(|m| m.as_str()) {
+        Some(z) if z.starts_with(['+', '-']) => {
+            glib::TimeZone::new(Some(&format!("{}:{}", &z[..3], &z[3..])))
+        }
+        _ => glib::TimeZone::utc(),
+    };
+    glib::DateTime::new(&zone, n(3), month, n(1), n(4), n(5), n(6) as f64).ok()
 }
 
 fn one_line(s: &str, max: usize) -> String {
@@ -534,10 +553,25 @@ pub fn search_mail(_: &Context, args: &Args) -> ToolResult {
         .filter(|c| !matches!(c, '"' | '\\' | '\r' | '\n'))
         .collect();
     let query = query.trim();
+    let count = arg_count(args, PER_PAGE, 30);
+    // The same search again soon after ("and the rest?") gets the next, older page:
+    // the small model repeats the call rather than reading further in its result.
+    let skip = {
+        let mut last = LAST_SEARCH.lock().unwrap_or_else(|e| e.into_inner());
+        let skip = match &*last {
+            Some((q, shown, at)) if q == query && at.elapsed() < Duration::from_secs(600) => *shown,
+            _ => 0,
+        };
+        *last = Some((query.to_string(), skip + count, std::time::Instant::now()));
+        skip
+    };
+    let want = skip + count;
+    let bytes = if count > PER_PAGE { 1500 } else { 3000 };
     let mut found = vec![];
+    let mut total = 0;
     let mut errors = vec![];
     for a in accounts()? {
-        let got = (|| -> Result<Vec<Mail>, ToolError> {
+        let got = (|| -> Result<(usize, Vec<Mail>), ToolError> {
             let mut imap = login(&a)?;
             imap.cmd("EXAMINE INBOX")?;
             let search = if query.is_empty() {
@@ -557,49 +591,67 @@ pub fn search_mail(_: &Context, args: &Args) -> ToolResult {
                         .collect::<Vec<u32>>()
                 })
                 .collect();
-            let newest: Vec<u32> = uids.iter().rev().take(PER_ACCOUNT).copied().collect();
+            // Higher UIDs arrived later; each account's newest `want` can hold the page.
+            let newest: Vec<u32> = uids.iter().rev().take(want).copied().collect();
             if newest.is_empty() {
-                return Ok(vec![]);
+                return Ok((0, vec![]));
             }
-            let mut mails = fetch(&mut imap, &newest, 3000)?;
-            mails.sort_by_key(|m| std::cmp::Reverse(m.uid));
+            let mails = fetch(&mut imap, &newest, bytes)?;
             let _ = imap.cmd("LOGOUT");
-            Ok(mails)
+            Ok((uids.len(), mails))
         })();
         match got {
-            Ok(m) => found.extend(m.into_iter().map(|m| (a.email.clone(), m))),
+            Ok((n, m)) => {
+                total += n;
+                found.extend(m.into_iter().map(|m| (a.email.clone(), m)));
+            }
             Err(e) => errors.push(e.0),
         }
     }
+    let tail = if errors.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", errors.join("; "))
+    };
     if found.is_empty() {
-        let tail = if errors.is_empty() {
-            String::new()
-        } else {
-            format!(" ({})", errors.join("; "))
-        };
         return Ok(format!("No mail matches “{query}”{tail}."));
     }
+    found.sort_by_key(|(_, m)| std::cmp::Reverse((m.time, m.uid)));
+    let page: Vec<_> = found.into_iter().skip(skip).take(count).collect();
+    if page.is_empty() {
+        *LAST_SEARCH.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        return Ok(format!(
+            "All {total} messages matching “{query}” were already listed above{tail}."
+        ));
+    }
     // The model once called an older mail "the newest" from this list: say which it is.
-    let lines: Vec<String> = found
+    let lines: Vec<String> = page
         .iter()
         .enumerate()
         .map(|(i, (acct, m))| {
             format!(
-                "[{acct}:{}] {} — {} ({}{})\n  {}",
+                "{}. [{acct}:{}] {} — {} ({}{})\n  {}",
+                skip + i + 1,
                 m.uid,
                 m.from,
                 m.subject,
                 m.date,
-                if i == 0 { ", the newest" } else { "" },
-                one_line(&m.text, SNIPPET)
+                if skip + i == 0 { ", the newest" } else { "" },
+                one_line(&m.text, if count > PER_PAGE { 120 } else { SNIPPET })
             )
         })
         .collect();
+    let range = format!("{}–{} of {total}", skip + 1, skip + page.len());
+    let older = if skip > 0 { ", older than the ones listed before" } else { "" };
     Ok(format!(
-        "Mail matching “{query}”, newest first:\n{}\nread_mail with an id in brackets reads the whole message.",
+        "Mail matching “{query}”, newest first ({range}{older}){tail}:\n{}\nread_mail with an id in brackets reads the whole message. Asking search_mail the same again lists the next, older ones.",
         lines.join("\n")
     ))
 }
+
+/// The last search (query, how many it has listed, when), for "the rest".
+static LAST_SEARCH: std::sync::Mutex<Option<(String, usize, std::time::Instant)>> =
+    std::sync::Mutex::new(None);
 
 pub fn read_mail(_: &Context, args: &Args) -> ToolResult {
     let id = arg_str(args, "id");
@@ -700,5 +752,26 @@ mod tests {
         assert!(
             body_text(head, &b64.as_bytes()[..b64.len() - 2]).starts_with("Spotkanie w piątek")
         );
+    }
+
+    #[test]
+    fn body_before_headers_still_decodes() {
+        let head = "From: a@x.pl\r\nSubject: Hi\r\nDate: Thu, 03 Dec 2026 20:10:00 +0000\r\nContent-Transfer-Encoding: base64\r\n\r\n";
+        let b64 = base64::engine::general_purpose::STANDARD.encode("Thank you for registering.");
+        let items: Vec<Item> = vec![
+            (
+                format!("* 9 FETCH (UID 7410 BODY[TEXT]<0> {{{}}}\r\n", b64.len()),
+                b64.into_bytes(),
+            ),
+            (
+                format!(" BODY[HEADER.FIELDS (FROM SUBJECT DATE)] {{{}}}\r\n", head.len()),
+                head.as_bytes().to_vec(),
+            ),
+            (")\r\n".into(), vec![]),
+        ];
+        let m = parse_fetch(&items);
+        assert_eq!(m[0].uid, 7410);
+        assert_eq!(m[0].text, "Thank you for registering.");
+        assert_eq!(m[0].time, 1796328600);
     }
 }
