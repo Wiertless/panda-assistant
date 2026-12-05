@@ -388,15 +388,19 @@ pub fn find_files(_: &Context, args: &Args) -> ToolResult {
             short(&root)
         ));
     }
-    Ok(hits
+    let max = arg_count(args, 20, 60);
+    let mut lines: Vec<String> = hits
         .iter()
-        .take(20)
+        .take(max)
         .map(|(t, p, d, n)| match d {
             true => format!("{}/ ({})", short(p), date(*t)),
             false => format!("{} ({}, {})", short(p), size(*n), date(*t)),
         })
-        .collect::<Vec<_>>()
-        .join("\n"))
+        .collect();
+    if hits.len() > max {
+        lines.push(format!("… {} found in all, the newest shown", hits.len()));
+    }
+    Ok(lines.join("\n"))
 }
 
 /// Files and folders under `root` whose names hold every word, newest first,

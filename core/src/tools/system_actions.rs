@@ -282,8 +282,19 @@ pub fn run_command(_: &Context, args: &Args) -> ToolResult {
     } else {
         text.to_string()
     };
+    // Host tools (rpm-ostree, iw…) aren't in the toolbox; the model read "Exit code 0"
+    // plus "command not found" as success.
+    let missing = if out.code == 127 || text.contains("command not found") {
+        format!(
+            "\nA command wasn't found: commands run in the {TOOLBOX} toolbox, not on the host \
+             system. Host commands (rpm-ostree, flatpak, iw, nmcli…) are for the user to run \
+             in a terminal: tell them which."
+        )
+    } else {
+        String::new()
+    };
     Ok(format!(
-        "Exit code {}.{}",
+        "Exit code {}.{}{missing}",
         out.code,
         if shown.is_empty() {
             " No output.".into()

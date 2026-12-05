@@ -390,8 +390,28 @@ pub fn web_search(ctx: &Context, args: &Args) -> ToolResult {
         );
         return super::research::research(ctx, &a);
     }
-    let (source, hits) = search(&query)?;
-    Ok(format_results(&query, source, &hits))
+    match search(&query) {
+        Ok((source, hits)) => Ok(format_results(&query, source, &hits)),
+        // Long or quoted queries find nothing, and the model retries them word for
+        // word: try once more with no quotes and the first four words.
+        Err(e) if e.0.starts_with("no results") => {
+            let short = query
+                .replace(['"', '“', '”'], "")
+                .split_whitespace()
+                .take(4)
+                .collect::<Vec<_>>()
+                .join(" ");
+            if short == query || short.is_empty() {
+                return Err(e);
+            }
+            let (source, hits) = search(&short).map_err(|_| e)?;
+            Ok(format!(
+                "No results for “{query}”; these are for “{short}”:\n{}",
+                format_results(&short, source, &hits)
+            ))
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// (title, readable text) of an HTML page.

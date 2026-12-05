@@ -243,6 +243,10 @@ pub fn search_with(s: &Sparql, conn: &Conn, query: &str) -> ToolResult {
     let mut lines = vec![];
     for row in s.query(conn, CONTENT_QUERY, &[("q", &fts_terms(query)?)])? {
         let (url, title, snippet) = (&row[0], &row[1], &row[2]);
+        if lines.len() >= MAX_HITS {
+            lines.push(format!("… the first {MAX_HITS} shown; more files mention it"));
+            break;
+        }
         let Some(path) = url_to_path(url) else {
             continue;
         };
@@ -265,9 +269,6 @@ pub fn search_with(s: &Sparql, conn: &Conn, query: &str) -> ToolResult {
             ));
         }
         lines.push(line);
-        if lines.len() >= MAX_HITS {
-            break;
-        }
     }
     Ok(if lines.is_empty() {
         format!("No files mention “{query}” (only indexed folders are searched).")
