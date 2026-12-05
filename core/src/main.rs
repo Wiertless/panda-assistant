@@ -41,6 +41,9 @@ fn main() {
         }
         return;
     }
+    if args.iter().any(|a| a == "--chat") {
+        std::process::exit(assistant_core::chat_eval::main(&args));
+    }
     if args.iter().any(|a| a == "--eval") {
         std::process::exit(assistant_core::eval::main(&args));
     }

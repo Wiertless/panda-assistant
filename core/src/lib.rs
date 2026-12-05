@@ -3,6 +3,7 @@
 
 pub mod activity;
 pub mod agent;
+pub mod chat_eval;
 pub mod context;
 pub mod eval;
 pub mod flm;
