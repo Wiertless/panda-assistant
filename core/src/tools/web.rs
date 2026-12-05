@@ -456,7 +456,17 @@ pub fn read_page(url: &str, max_chars: usize) -> Result<(String, String), ToolEr
     let url = check_url(url)?;
     let (bytes, ctype) = fetch_bytes(&url, None)?;
     if ctype.contains("pdf") || bytes.starts_with(b"%PDF") {
-        let mut text = super::extract::pdf_bytes(&bytes).map_err(ToolError)?;
+        // pdftotext -layout pads columns with spaces: squeeze them, they cost tokens.
+        let raw = super::extract::pdf_bytes(&bytes).map_err(ToolError)?;
+        let mut text = raw
+            .lines()
+            .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        while text.contains("\n\n\n") {
+            text = text.replace("\n\n\n", "\n\n");
+        }
+        text = text.trim().to_string();
         if text.chars().count() > max_chars {
             text = format!("{} […]", text.chars().take(max_chars).collect::<String>());
         }

@@ -55,7 +55,7 @@ pub fn use_skill(_: &Context, args: &Args) -> ToolResult {
                 .collect();
             let tool = super::close_to(&name, &tools, 1);
             let hint = match tool.first() {
-                Some(t) => format!(". Skills are only workflows the user saved; for this call the {t} tool"),
+                Some(t) => format!(". Skills are only workflows the user saved; for this, call the {t} tool"),
                 None => ". Skills are only workflows the user saved; call the right tool directly".into(),
             };
             Err(format!("no skill called '{name}' (skills: {list}){hint}").into())
