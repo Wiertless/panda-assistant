@@ -293,6 +293,13 @@ pub fn list_bluetooth(_: &Context, _: &Args) -> ToolResult {
     ))
 }
 
+/// Paired Bluetooth devices' names (none when BlueZ isn't there).
+pub fn bt_names() -> Vec<String> {
+    bluez_objects()
+        .map(|o| bt_devices_from(&o).0.into_iter().map(|d| d.name).collect())
+        .unwrap_or_default()
+}
+
 pub fn connect_bluetooth(ctx: &Context, args: &Args) -> ToolResult {
     let (devs, powered) = bt_devices_from(&bluez_objects()?);
     let names: Vec<String> = devs.iter().map(|d| d.name.clone()).collect();

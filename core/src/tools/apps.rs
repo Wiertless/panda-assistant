@@ -276,6 +276,10 @@ pub fn run_app_action(_: &Context, args: &Args) -> ToolResult {
         return Err(format!("{} has no actions", app.display_name()).into());
     }
     let wanted = arg_str(args, "action");
+    // No action named (or a call to the old list_app_actions): say what it can do.
+    if wanted.trim().is_empty() {
+        return list_app_actions(&Context::default(), args);
+    }
     let id = match acts
         .iter()
         .find(|(id, _)| norm_name(id) == norm_name(&wanted))

@@ -523,7 +523,7 @@ write, edit, rename, move and delete files, make folders",
 pub const EXAMPLES: [(&str, &str); 12] = [
     (
         "reminders",
-        "\"cancel the laundry reminder\" → cancel_reminder(which \"laundry\").",
+        "\"cancel the laundry reminder\" → reminders(cancel \"laundry\").",
     ),
     (
         CORE,
@@ -546,8 +546,8 @@ path and the question.",
     ),
     (
         "devices",
-        "\"connect the speaker\" → connect_bluetooth(device \"speaker\"); if the error lists the paired devices, \
-call it again with the one that is a speaker.",
+        "\"connect the speaker\" → connect(name \"speaker\"); if the error lists the paired devices, call it \
+again with the one that is a speaker.",
     ),
     (
         "personal",
@@ -565,7 +565,7 @@ call it again with the one that is a speaker.",
     ),
     (
         "memory",
-        "\"forget my old address\" → forget(fact \"address\").",
+        "\"forget my old address\" → remember(fact \"address\", forget true).",
     ),
     (
         "commands",
@@ -661,40 +661,28 @@ impl Embedder {
 
 pub fn group_of(tool: &str) -> &'static str {
     match tool {
-        "set_dark_mode" | "set_do_not_disturb" | "set_volume" | "set_mute" | "set_brightness"
-        | "set_power_mode" | "set_night_light" | "get_setting" | "change_setting"
-        | "open_settings" | "set_wifi" | "set_bluetooth" => "settings",
-        "clipboard_history" | "rewrite_selection" => "clipboard",
-        "list_reminders" | "cancel_reminder" => "reminders",
+        "switch" | "set_level" | "set_power_mode" | "get_setting" | "change_setting"
+        | "open_settings" => "settings",
+        "rewrite_selection" => "clipboard",
+        "reminders" => "reminders",
         "list_folder"
         | "read_file"
         | "ask_document"
         | "look_at_image"
         | "edit_image"
-        | "images_to_pdf"
         | "write_file"
         | "edit_file"
         | "move_file"
         | "make_folder"
         | "trash_file"
-        | "search_text"
         | "search_file_contents" => "files",
-        "get_system_info" | "list_servers" => "system",
-        "list_networks"
-        | "connect_network"
-        | "disconnect_network"
-        | "list_bluetooth"
-        | "connect_bluetooth"
-        | "disconnect_bluetooth"
-        | "list_devices"
-        | "send_file"
-        | "send_text" => "devices",
+        "get_system_info" => "system",
+        "list_connections" | "connect" | "list_devices" | "send_file" | "send_text" => "devices",
         "get_events" | "find_contact" | "create_event" | "draft_email" | "search_mail"
         | "read_mail" => "personal",
-        "list_app_actions" | "run_app_action" | "media_control" | "play_music" | "search_apps"
-        | "open_search_result" | "open_terminal" => "apps",
-        "read_web_page" | "research" | "get_weather" | "inflation" => "web",
-        "forget" | "save_skill" => "memory",
+        "run_app_action" | "media_control" | "play_music" | "open_terminal" => "apps",
+        "read_web_page" | "research" | "get_weather" => "web",
+        "save_skill" => "memory",
         "run_command" => "commands",
         t if t.contains("__") => "connected",
         // Core: open apps/links/files, show in Files, time, status, remember, use a skill, web search, the

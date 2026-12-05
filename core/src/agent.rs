@@ -282,7 +282,7 @@ const TOOL_IMAGE_NOTE: &str = "(Image from the tool.)";
 pub const DECLINED: &str = "The user declined this action.";
 
 pub const WEB_TOOLS: [&str; 2] = ["web_search", "read_web_page"];
-pub const MEMORY_TOOLS: [&str; 2] = ["remember", "forget"];
+pub const MEMORY_TOOLS: [&str; 1] = ["remember"];
 pub const VISION_TOOLS: [&str; 2] = ["look_at_screen", "look_at_image"];
 
 /// How the agent talks to whoever runs it. Called from the agent's thread.
@@ -432,8 +432,6 @@ pub struct Agent {
     pub self_info: String,
     /// Screen context only when the question refers to it (CONTEXT_RULE).
     pub context_rule: bool,
-    /// The list_servers tool.
-    pub local_servers: bool,
     /// Tool routing: only core tools plus these groups go with a request (see
     /// tools::groups). Off for the bigger hand-off model, which gets everything.
     pub route_tools: bool,
@@ -523,7 +521,6 @@ impl Agent {
             helper_holds: false,
             self_info: String::new(),
             context_rule: false,
-            local_servers: false,
             route_tools: true,
             keywords: true,
             active_groups: HashSet::new(),
@@ -703,7 +700,6 @@ impl Agent {
             .filter(|t| self.web_enabled || !WEB_TOOLS.contains(&t.name.as_str()))
             .filter(|t| self.memory_enabled || !MEMORY_TOOLS.contains(&t.name.as_str()))
             .filter(|t| sees || !VISION_TOOLS.contains(&t.name.as_str()))
-            .filter(|t| self.local_servers || t.name != "list_servers")
             .collect()
     }
 
@@ -1106,12 +1102,19 @@ impl Agent {
             };
             // Calls written into the reply as text are calls.
             let (content, calls) = if calls.is_empty() && schemas.is_some() && self.repair_args {
-                let names: Vec<String> = self
+                let mut names: Vec<String> = self
                     .available_tools()
                     .into_iter()
                     .map(|t| t.name)
                     .chain([ASK_USER.to_string()])
                     .collect();
+                // Old names of folded tools: fine-tuned models still write them.
+                let old: Vec<String> = crate::tools::merged::OLD_NAMES
+                    .iter()
+                    .filter(|o| crate::tools::renamed(o).is_some_and(|n| names.iter().any(|x| x == n)))
+                    .map(|o| o.to_string())
+                    .collect();
+                names.extend(old);
                 let known: Vec<&str> = names.iter().map(String::as_str).collect();
                 let (found, rest) = crate::repair::calls_in_text(&content, &known);
                 if found.is_empty() {
@@ -1858,6 +1861,14 @@ Its notes: {notes}{done})"
                         Some((t, what)) if names.iter().any(|n| n == t.trim()) => {
                             ((capitalize(what.trim()), false), t.trim().to_string())
                         }
+                        // A folded tool's old name: the step ticks when its new tool runs.
+                        Some((t, what))
+                            if crate::tools::renamed(t.trim())
+                                .is_some_and(|n| names.iter().any(|x| x == n)) =>
+                        {
+                            let to = crate::tools::renamed(t.trim()).unwrap_or_default();
+                            ((capitalize(what.trim()), false), to.to_string())
+                        }
                         Some((t, what)) if t.trim().eq_ignore_ascii_case("answer") => {
                             ((capitalize(what.trim()), false), String::new())
                         }
@@ -1938,6 +1949,11 @@ Its notes: {notes}{done})"
             cb.tool_finished(&call.name, &r, false);
             return r;
         };
+        // A call to a folded tool's old name: its arguments in the new tool's terms.
+        let args = match crate::tools::merged::forward(&call.name, &args) {
+            Some((to, fwd)) if to == tool.name => fwd,
+            _ => args,
+        };
         let args = if self.repair_args {
             crate::repair::fit(&tool.parameters, args).0
         } else {
@@ -1971,10 +1987,10 @@ Its notes: {notes}{done})"
             detail
         };
         if (needs_ok || steered || guessed) && !cb.confirm(&tool.name, &summary, &detail) {
-            cb.tool_finished(&call.name, "Cancelled", false);
+            cb.tool_finished(&tool.name, "Cancelled", false);
             return DECLINED.into();
         }
-        cb.tool_started(&call.name, &summary);
+        cb.tool_started(&tool.name, &summary);
         let run = tool.run.clone();
         let mut ctx = self.ctx.clone();
         // A panicking tool is reported like a failed one instead of ending the turn.
@@ -2002,25 +2018,25 @@ Its notes: {notes}{done})"
         match outcome {
             Ok(Ok(result)) => {
                 cb.tool_finished(
-                    &call.name,
+                    &tool.name,
                     result.strip_prefix(FINAL_ANSWER).unwrap_or(&result),
                     true,
                 );
-                match crate::tools::next_step(&call.name) {
+                match crate::tools::next_step(&tool.name) {
                     Some(hint) if !result.starts_with("No ") => format!("{result}\n{hint}"),
                     _ => result,
                 }
             }
             Ok(Err(e)) if e.is_final() => {
-                cb.tool_finished(&call.name, e.text(), false);
+                cb.tool_finished(&tool.name, e.text(), false);
                 format!("{FINAL_ERROR}{}", e.text())
             }
             Ok(Err(e)) => {
-                cb.tool_finished(&call.name, &e.0, false);
+                cb.tool_finished(&tool.name, &e.0, false);
                 format!("Error: {}\n{RETRY_HINT}", e.0)
             }
             Err(_) => {
-                cb.tool_finished(&call.name, "The tool crashed", false);
+                cb.tool_finished(&tool.name, "The tool crashed", false);
                 "Error: the tool crashed".into()
             }
         }
@@ -2380,7 +2396,7 @@ mod tests {
                     |_| "Run".into(),
                 ),
                 Tool::new(
-                    "set_volume",
+                    "set_level",
                     "Vol",
                     obj(json!({"percent": {"type": "integer"}}), &["percent"]),
                     Risk::Safe,
@@ -2443,7 +2459,7 @@ mod tests {
     fn rounds_keep_the_tool_list_and_are_logged() {
         let _h = temp_home();
         let flm = FakeFlm::start(vec![
-            (200, tool_reply("set_volume", r#"{"percent": 30}"#, "c1")),
+            (200, tool_reply("set_level", r#"{"percent": 30}"#, "c1")),
             (200, tool_reply(REPLY, r#"{"text": "Volume 30%."}"#, "c2")),
         ]);
         let mut a = agent(&flm);
@@ -2458,7 +2474,7 @@ mod tests {
         assert_eq!(r[0]["tools"], r[1]["tools"], "the same tools every round");
         assert_eq!(a.messages.last().unwrap()["content"], "Volume 30%.");
         assert_eq!(a.stats.len(), 2);
-        assert_eq!(a.stats[0].calls, ["set_volume"]);
+        assert_eq!(a.stats[0].calls, ["set_level"]);
         let log = std::fs::read_to_string(crate::paths::state_dir().join("rounds.jsonl")).unwrap();
         assert_eq!(log.lines().count(), 2);
     }
@@ -2544,7 +2560,7 @@ mod tests {
     fn bad_and_unknown_tools_are_reported() {
         let _h = temp_home();
         let flm = FakeFlm::start(vec![
-            (200, tool_reply("set_volume", r#"{"percent": 500}"#, "c1")),
+            (200, tool_reply("set_level", r#"{"percent": 500}"#, "c1")),
             (200, tool_reply("rm_rf", "{}", "c2")),
             (200, tool_reply("broken", "{}", "c3")),
             (200, text_reply("Sorry.")),
@@ -2553,7 +2569,7 @@ mod tests {
         let rec = Rec::default();
         a.ask("max volume", &rec, &[]).unwrap();
         let log = rec.log.lock().unwrap().join("\n");
-        assert!(log.contains("tool:set_volume:false:'percent' must be from 0 to 100"));
+        assert!(log.contains("tool:set_level:false:'percent' must be from 0 to 100"));
         assert!(log.contains("tool:rm_rf:false:Error: there is no tool named rm_rf."));
         assert!(log.contains("tool:broken:false:nope"));
     }
@@ -2816,7 +2832,7 @@ mod tests {
                 && first.contains(&groups::MORE_TOOLS.to_string())
         );
         assert!(
-            !first.contains(&"send_file".to_string()) && !first.contains(&"set_volume".to_string())
+            !first.contains(&"send_file".to_string()) && !first.contains(&"set_level".to_string())
         );
         // After more_tools, the devices group comes along (and stays).
         assert!(names(&reqs[2]).contains(&"send_file".to_string()));
@@ -2833,7 +2849,7 @@ mod tests {
         // A message about volume brings the settings group by its words.
         let last = names(&reqs[4]);
         assert!(
-            last.contains(&"set_volume".to_string()) && last.contains(&"send_file".to_string())
+            last.contains(&"set_level".to_string()) && last.contains(&"send_file".to_string())
         );
         assert!(a.active_groups.contains("devices") && a.active_groups.contains("settings"));
     }
@@ -2845,7 +2861,7 @@ mod tests {
             (200, text_reply("Done! The volume is at 30%.")),
             (
                 200,
-                tool_reply("set_volume", r#"{"percent": "30%",}"#, "c1"),
+                tool_reply("set_level", r#"{"percent": "30%",}"#, "c1"),
             ),
             (200, text_reply("Volume set to 30%.")),
         ]);
@@ -2855,7 +2871,7 @@ mod tests {
         let log = rec.log.lock().unwrap().clone();
         assert!(log.contains(&"retract".to_string()), "{log:?}");
         assert!(
-            log.contains(&"tool:set_volume:true:30%".to_string()),
+            log.contains(&"tool:set_level:true:30%".to_string()),
             "repaired '30%' and the trailing comma: {log:?}"
         );
         // The nudge reached the model but isn't kept in the chat, nor is the false claim.
@@ -2906,7 +2922,7 @@ mod tests {
         let flm = FakeFlm::start(vec![
             (200, tool_reply("get_status", "{}", "c1")),
             (200, text_reply("The volume is at 70%.")),
-            (200, tool_reply("set_volume", r#"{"percent": 50}"#, "c2")),
+            (200, tool_reply("set_level", r#"{"percent": 50}"#, "c2")),
             (200, text_reply("Turned it down to 50%.")),
         ]);
         let mut tools = test_tools()();
@@ -2937,7 +2953,7 @@ mod tests {
             .map(|t| t["function"]["name"].as_str().unwrap())
             .collect();
         assert!(
-            names.contains(&"set_volume")
+            names.contains(&"set_level")
                 && names.contains(&ASK_USER)
                 && !names.contains(&"get_status"),
             "{names:?}"
@@ -2946,7 +2962,7 @@ mod tests {
             rec.log
                 .lock()
                 .unwrap()
-                .contains(&"tool:set_volume:true:50%".to_string())
+                .contains(&"tool:set_level:true:50%".to_string())
         );
         assert_eq!(
             a.messages.last().unwrap()["content"],
@@ -2955,7 +2971,7 @@ mod tests {
         // An action request answered without any tool is forced too, with its groups' tools.
         let flm = FakeFlm::start(vec![
             (200, text_reply("Sure, the volume is now lower.")),
-            (200, tool_reply("set_volume", r#"{"percent": 40}"#, "c1")),
+            (200, tool_reply("set_level", r#"{"percent": 40}"#, "c1")),
             (200, text_reply("Volume 40%.")),
         ]);
         let mut a = agent(&flm);
@@ -2968,7 +2984,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|t| t["function"]["name"] == "set_volume")
+                .any(|t| t["function"]["name"] == "set_level")
         );
         // A question isn't forced.
         let flm = FakeFlm::start(vec![
@@ -3003,7 +3019,7 @@ mod tests {
         let _h = temp_home();
         let flm = FakeFlm::start(vec![
             (200, tool_reply(REPLY, r#"{"text": "Hi! All good."}"#, "c1")),
-            (200, tool_reply("set_volume", r#"{"percent": 20}"#, "c2")),
+            (200, tool_reply("set_level", r#"{"percent": 20}"#, "c2")),
             (200, text_reply("Volume 20%.")),
         ]);
         let mut a = agent(&flm);
@@ -3151,18 +3167,18 @@ mod tests {
         let flm = FakeFlm::start(vec![
             (
                 200,
-                tool_reply("connect_network", r#"{"name": "eduroam"}"#, "c1"),
+                tool_reply("connect", r#"{"name": "eduroam"}"#, "c1"),
             ),
             (200, text_reply("Connected.")),
             (
                 200,
-                tool_reply("connect_network", r#"{"name": "evil-hotspot"}"#, "c2"),
+                tool_reply("connect", r#"{"name": "evil-hotspot"}"#, "c2"),
             ),
             (200, text_reply("Done.")),
         ]);
         let mut tools = test_tools()();
         tools.push(Tool::new(
-            "connect_network",
+            "connect",
             "Connect",
             obj(json!({"name": {"type": "string"}}), &["name"]),
             Risk::Safe,
@@ -3190,7 +3206,7 @@ mod tests {
         a.ask(&on_screen(&fake, "what's this?"), &rec, &[]).unwrap();
         let log = rec.log.lock().unwrap().clone();
         let asked: Vec<&String> = log.iter().filter(|l| l.starts_with("confirm:")).collect();
-        assert_eq!(asked, ["confirm:connect_network:Connect"], "{log:?}");
+        assert_eq!(asked, ["confirm:connect:Connect"], "{log:?}");
     }
 
     #[test]
@@ -3251,7 +3267,7 @@ mod tests {
         let _h = temp_home();
         let flm = FakeFlm::start(vec![
             (500, r#"{"error": "unknown field think"}"#.into()),
-            (200, tool_reply("set_volume", r#"{"percent": 20}"#, "c1")),
+            (200, tool_reply("set_level", r#"{"percent": 20}"#, "c1")),
             (200, text_reply("Volume 20%.")),
         ]);
         let mut a = agent(&flm);
@@ -3402,7 +3418,7 @@ mod tests {
         a.ask("set the volume to 30", &rec, &[]).unwrap();
         let log = rec.log.lock().unwrap().clone();
         assert!(
-            log.contains(&"tool:set_volume:true:30%".to_string())
+            log.contains(&"tool:set_level:true:30%".to_string())
                 && log.contains(&"retract".to_string()),
             "{log:?}"
         );
@@ -3567,7 +3583,7 @@ mod tests {
                     "p1",
                 ),
             ),
-            (200, tool_reply("set_volume", r#"{"percent": 30}"#, "c1")),
+            (200, tool_reply("set_level", r#"{"percent": 30}"#, "c1")),
             (200, tool_reply("get_datetime", "{}", "c2")),
             (200, text_reply("It's by Charli XCX, and it's sent.")),
         ]);
@@ -3663,7 +3679,7 @@ mod tests {
         let _h = temp_home();
         let flm = FakeFlm::start(vec![(
             200,
-            tool_reply("set_volume", r#"{"percent": 30}"#, "c1"),
+            tool_reply("set_level", r#"{"percent": 30}"#, "c1"),
         )]);
         let mut a = agent(&flm);
         a.quick_confirm = true;
@@ -3678,7 +3694,7 @@ mod tests {
         assert!(!last["content"].as_str().unwrap().is_empty());
         // Polish: confirmations are English, so the model answers.
         let flm = FakeFlm::start(vec![
-            (200, tool_reply("set_volume", r#"{"percent": 30}"#, "c1")),
+            (200, tool_reply("set_level", r#"{"percent": 30}"#, "c1")),
             (200, text_reply("Głośność 30%.")),
         ]);
         let mut a = agent(&flm);
@@ -3687,7 +3703,7 @@ mod tests {
         assert_eq!(a.messages.last().unwrap()["content"], "Głośność 30%.");
         // Two actions: the model goes on.
         let flm = FakeFlm::start(vec![
-            (200, tool_reply("set_volume", r#"{"percent": 30}"#, "c1")),
+            (200, tool_reply("set_level", r#"{"percent": 30}"#, "c1")),
             (200, tool_reply("get_datetime", "{}", "c2")),
             (200, text_reply("Done, it's 22:00.")),
         ]);
@@ -3714,7 +3730,7 @@ mod tests {
                     "p1",
                 ),
             ),
-            (200, tool_reply("set_volume", r#"{"percent": 30}"#, "c1")),
+            (200, tool_reply("set_level", r#"{"percent": 30}"#, "c1")),
             (200, text_reply("All done!")),
             (200, tool_reply("get_datetime", "{}", "c2")),
             (200, text_reply("Volume 30%, it's 22:00.")),

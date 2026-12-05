@@ -45,10 +45,6 @@
       "nudge": "(You said it's done, but no tool ran, so nothing happened yet. Call the tool now to do it, or say plainly that you can't.)"
     }
   },
-  "local-servers": {
-    "about": "Adds the list_servers tool (eval 44965080030: helps port/Ollama questions, may hurt selection ones).",
-    "local_servers": true
-  },
   "no-self-aware": {
     "about": "Without the line on what it runs on and the screen-context rule (as before 0.34).",
     "self_info": "",

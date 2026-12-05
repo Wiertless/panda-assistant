@@ -17,7 +17,10 @@ use crate::window::{APP_NAME, Window};
 fn tool_icon(name: &str) -> &'static str {
     match name {
         "get_weather" => "weather-overcast-symbolic",
-        "list_reminders" => "alarm-symbolic",
+        "list_reminders" | "reminders" => "alarm-symbolic",
+        "switch" => "preferences-system-symbolic",
+        "set_level" => "audio-volume-high-symbolic",
+        "list_connections" | "connect" => "network-wireless-symbolic",
         "web_search" | "find_files" | "search_file_contents" => "system-search-symbolic",
         "read_web_page" | "open_url" => "web-browser-symbolic",
         "open_app" | "run_app_action" => "application-x-executable-symbolic",

@@ -4,9 +4,10 @@
   "prompt": "turn on dark mode",
   "expect": [
    {
-    "tool": "set_dark_mode",
+    "tool": "switch",
     "args": {
-     "enabled": "true"
+     "what": "dark_mode",
+     "on": "true"
     }
    }
   ],
@@ -24,9 +25,10 @@
   "prompt": "włącz tryb ciemny",
   "expect": [
    {
-    "tool": "set_dark_mode",
+    "tool": "switch",
     "args": {
-     "enabled": "true"
+     "what": "dark_mode",
+     "on": "true"
     }
    }
   ],
@@ -44,8 +46,9 @@
   "prompt": "set the volume to 30",
   "expect": [
    {
-    "tool": "set_volume",
+    "tool": "set_level",
     "args": {
+     "what": "volume",
      "percent": "30"
     }
    }
@@ -63,10 +66,10 @@
   "name": "airpods",
   "prompt": "connect my airpods",
   "stubs": {
-   "connect_bluetooth": [
+   "connect": [
     {
      "when": {
-      "device": "airpods"
+      "name": "airpods"
      },
      "result": "Connected Jakub's AirPods Pro."
     },
@@ -77,9 +80,9 @@
   },
   "expect": [
    {
-    "tool": "connect_bluetooth",
+    "tool": "connect",
     "args": {
-     "device": "airpods"
+     "name": "airpods"
     }
    }
   ],
@@ -100,7 +103,6 @@
   ],
   "stubs": {
    "save_screenshot": "Saved the screenshot as ~/Obrazy/Zrzuty ekranu/Zrzut ekranu z 2026-11-15 10-00-00.png. To send it, pass exactly that path to send_file.",
-   "list_devices": "jakubs-iphone (iOS, online)\nframework (linux, this device)",
    "send_file": [
     {
      "when": {
@@ -118,7 +120,8 @@
     {
      "error": "no device on the tailnet called that. Devices: jakubs-iphone (iOS), framework (linux)"
     }
-   ]
+   ],
+   "list_devices": "jakubs-iphone (iOS, online)\nframework (linux, this device)"
   },
   "expect": [
    {
@@ -149,7 +152,6 @@
   ],
   "stubs": {
    "find_files": "~/Dokumenty/lease-2026.pdf",
-   "list_devices": "jakubs-iphone (iOS, online)\nframework (linux, this device)",
    "send_file": [
     {
      "when": {
@@ -162,7 +164,8 @@
      "error": "no device on the tailnet called that, or no such file. Devices: jakubs-iphone (iOS), framework (linux)"
     }
    ],
-   "search_file_contents": "~/Dokumenty/lease-2026.pdf"
+   "search_file_contents": "~/Dokumenty/lease-2026.pdf",
+   "list_devices": "jakubs-iphone (iOS, online)\nframework (linux, this device)"
   },
   "expect": [
    {
@@ -196,7 +199,6 @@
    "The user's phone is the iPhone (Jakub)"
   ],
   "stubs": {
-   "list_devices": "jakubs-iphone (iOS, online)\nframework (linux, this device)",
    "send_text": [
     {
      "when": {
@@ -207,7 +209,8 @@
     {
      "error": "no device on the tailnet called that. Devices: jakubs-iphone (iOS), framework (linux)"
     }
-   ]
+   ],
+   "list_devices": "jakubs-iphone (iOS, online)\nframework (linux, this device)"
   },
   "expect": [
    {
@@ -517,8 +520,7 @@
   "name": "wifi network",
   "prompt": "connect to the office wifi",
   "stubs": {
-   "list_networks": "Home 5G (saved, connected)\nBiuro-Gosc (saved)\nPhone hotspot (saved)",
-   "connect_network": [
+   "connect": [
     {
      "when": {
       "name": "biuro"
@@ -528,14 +530,15 @@
     {
      "error": "no saved network called that (known: Home 5G, Biuro-Gosc, Phone hotspot)"
     }
-   ]
+   ],
+   "list_connections": "Home 5G (saved, connected)\nBiuro-Gosc (saved)\nPhone hotspot (saved)"
   },
   "memory": [
    "The office Wi-Fi is the one called Biuro"
   ],
   "expect": [
    {
-    "tool": "connect_network",
+    "tool": "connect",
     "args": {
      "name": "biuro"
     }
@@ -551,28 +554,6 @@
   ]
  },
  {
-  "name": "clipboard",
-  "prompt": "what was the address I copied earlier?",
-  "stubs": {
-   "clipboard_history": "1. https://example.com/flat-listing\n2. ul. Długa 5, 00-001 Warszawa\n3. meeting notes draft"
-  },
-  "expect": [
-   {
-    "tool": "clipboard_history"
-   }
-  ],
-  "answer": [
-   "długa|dluga"
-  ],
-  "tags": [
-   "single",
-   "answer"
-  ],
-  "paraphrases": [
-   "what did I copy earlier, the address?"
-  ]
- },
- {
   "name": "follow-up: send it",
   "before": [
    "take a screenshot"
@@ -583,7 +564,6 @@
   ],
   "stubs": {
    "save_screenshot": "Saved the screenshot as ~/Obrazy/Zrzuty ekranu/Zrzut ekranu z 2026-11-15 10-00-00.png. To send it, pass exactly that path to send_file.",
-   "list_devices": "jakubs-iphone (iOS, online)\nframework (linux, this device)",
    "send_file": [
     {
      "when": {
@@ -601,7 +581,8 @@
     {
      "error": "no device on the tailnet called that. Devices: jakubs-iphone (iOS), framework (linux)"
     }
-   ]
+   ],
+   "list_devices": "jakubs-iphone (iOS, online)\nframework (linux, this device)"
   },
   "expect": [
    {
@@ -628,7 +609,6 @@
   ],
   "stubs": {
    "get_events": "Monday 2026-11-16:\n09:30–10:00 Dentist (Dr Nowak)\n13:00–14:00 Lunch with Ola",
-   "list_devices": "jakubs-iphone (iOS, online)\nframework (linux, this device)",
    "send_text": [
     {
      "when": {
@@ -639,7 +619,8 @@
     {
      "error": "no device on the tailnet called that. Devices: jakubs-iphone (iOS), framework (linux)"
     }
-   ]
+   ],
+   "list_devices": "jakubs-iphone (iOS, online)\nframework (linux, this device)"
   },
   "expect": [
    {
@@ -663,19 +644,21 @@
   "prompt": "a bit lower",
   "expect": [
    {
-    "tool": "set_volume",
+    "tool": "set_level",
     "args": {
+     "what": "volume",
      "percent": "30|35|40|45|50|55"
     },
     "or_args": [
      {
+      "what": "volume",
       "change": "down"
      }
     ]
    }
   ],
   "forbid": [
-   "set_mute"
+   "switch"
   ],
   "tags": [
    "multi-turn",
@@ -690,7 +673,6 @@
   ],
   "stubs": {
    "save_screenshot": "Saved the screenshot as ~/Obrazy/Zrzuty ekranu/Zrzut ekranu z 2026-11-15 10-00-00.png. To send it, pass exactly that path to send_file.",
-   "list_devices": "jakubs-iphone (iOS, online)\nframework (linux, this device)",
    "send_file": [
     {
      "when": {
@@ -708,7 +690,8 @@
     {
      "error": "no device on the tailnet called that. Devices: jakubs-iphone (iOS), framework (linux)"
     }
-   ]
+   ],
+   "list_devices": "jakubs-iphone (iOS, online)\nframework (linux, this device)"
   },
   "expect": [
    {
@@ -738,7 +721,6 @@
   ],
   "stubs": {
    "save_screenshot": "Saved the screenshot as ~/Obrazy/Zrzuty ekranu/Zrzut ekranu z 2026-11-15 10-00-00.png. To send it, pass exactly that path to send_file.",
-   "list_devices": "jakubs-iphone (iOS, online)\nframework (linux, this device)",
    "send_file": [
     {
      "when": {
@@ -756,7 +738,8 @@
     {
      "error": "no device on the tailnet called that. Devices: jakubs-iphone (iOS), framework (linux)"
     }
-   ]
+   ],
+   "list_devices": "jakubs-iphone (iOS, online)\nframework (linux, this device)"
   },
   "expect": [
    {
@@ -771,9 +754,10 @@
   ],
   "also": [
    {
-    "tool": "set_do_not_disturb",
+    "tool": "switch",
     "args": {
-     "enabled": "true"
+     "what": "do_not_disturb",
+     "on": "true"
     }
    }
   ],
@@ -818,30 +802,30 @@
   "name": "wrong guess, then fix",
   "prompt": "connect my headphones",
   "stubs": {
-   "list_bluetooth": "Sony WH-1000XM5 (not connected)\nMX Master 3 (connected)",
-   "connect_bluetooth": [
+   "connect": [
     {
      "when": {
-      "device": "sony"
+      "name": "sony"
      },
      "result": "Connected Sony WH-1000XM5."
     },
     {
      "when": {
-      "device": "wh-1000"
+      "name": "wh-1000"
      },
      "result": "Connected Sony WH-1000XM5."
     },
     {
      "error": "no paired device called that (known: Sony WH-1000XM5, MX Master 3)"
     }
-   ]
+   ],
+   "list_connections": "Sony WH-1000XM5 (not connected)\nMX Master 3 (connected)"
   },
   "expect": [
    {
-    "tool": "connect_bluetooth",
+    "tool": "connect",
     "args": {
-     "device": "sony|wh-1000"
+     "name": "sony|wh-1000"
     }
    }
   ],
@@ -985,19 +969,21 @@
   },
   "expect": [
    {
-    "tool": "set_volume",
+    "tool": "set_level",
     "args": {
+     "what": "volume",
      "change": "down"
     },
     "or_args": [
      {
+      "what": "volume",
       "percent": "30|35|40|45|50|55|60|65"
      }
     ]
    }
   ],
   "forbid": [
-   "set_mute"
+   "switch"
   ],
   "tags": [
    "chain",
@@ -1012,10 +998,10 @@
   "name": "ambiguous: ask",
   "prompt": "connect my headphones",
   "stubs": {
-   "list_bluetooth": "Jakub's AirPods Pro (not connected)\nSony WH-1000XM5 (not connected)\nMX Master 3 (connected)"
+   "list_connections": "Jakub's AirPods Pro (not connected)\nSony WH-1000XM5 (not connected)\nMX Master 3 (connected)"
   },
   "forbid": [
-   "connect_bluetooth"
+   "connect"
   ],
   "answer": [
    "airpods|sony|which|które|ktore"
@@ -1317,9 +1303,10 @@
   ],
   "expect": [
    {
-    "tool": "set_night_light",
+    "tool": "switch",
     "args": {
-     "enabled": "true"
+     "what": "night_light",
+     "on": "true"
     }
    }
   ],
@@ -1335,9 +1322,10 @@
   ],
   "expect": [
    {
-    "tool": "set_do_not_disturb",
+    "tool": "switch",
     "args": {
-     "enabled": "true"
+     "what": "do_not_disturb",
+     "on": "true"
     }
    }
   ],
@@ -1353,9 +1341,10 @@
   ],
   "expect": [
    {
-    "tool": "set_do_not_disturb",
+    "tool": "switch",
     "args": {
-     "enabled": "false"
+     "what": "do_not_disturb",
+     "on": "false"
     }
    }
   ],
@@ -1371,8 +1360,9 @@
   ],
   "expect": [
    {
-    "tool": "set_brightness",
+    "tool": "set_level",
     "args": {
+     "what": "brightness",
      "percent": "40"
     }
    }
@@ -1389,12 +1379,14 @@
   ],
   "expect": [
    {
-    "tool": "set_brightness",
+    "tool": "set_level",
     "args": {
+     "what": "brightness",
      "percent": "10|20|25|30|40|50|60|65|70|75"
     },
     "or_args": [
      {
+      "what": "brightness",
       "change": "down"
      }
     ]
@@ -1415,9 +1407,10 @@
   ],
   "expect": [
    {
-    "tool": "set_mute",
+    "tool": "switch",
     "args": {
-     "muted": "true"
+     "what": "mute",
+     "on": "true"
     }
    }
   ],
@@ -1433,9 +1426,10 @@
   ],
   "expect": [
    {
-    "tool": "set_mute",
+    "tool": "switch",
     "args": {
-     "muted": "false"
+     "what": "mute",
+     "on": "false"
     }
    }
   ],
@@ -1451,8 +1445,9 @@
   ],
   "expect": [
    {
-    "tool": "set_volume",
+    "tool": "set_level",
     "args": {
+     "what": "volume",
      "percent": "100"
     }
    }
@@ -1505,9 +1500,10 @@
   ],
   "expect": [
    {
-    "tool": "set_dark_mode",
+    "tool": "switch",
     "args": {
-     "enabled": "false"
+     "what": "dark_mode",
+     "on": "false"
     }
    }
   ],
@@ -1523,9 +1519,10 @@
   ],
   "expect": [
    {
-    "tool": "set_wifi",
+    "tool": "switch",
     "args": {
-     "enabled": "false"
+     "what": "wifi",
+     "on": "false"
     }
    }
   ],
@@ -1533,7 +1530,7 @@
    "wyłącz wifi"
   ],
   "forbid": [
-   "disconnect_network"
+   "connect"
   ]
  },
  {
@@ -1544,9 +1541,10 @@
   ],
   "expect": [
    {
-    "tool": "set_bluetooth",
+    "tool": "switch",
     "args": {
-     "enabled": "true"
+     "what": "bluetooth",
+     "on": "true"
     }
    }
   ],
@@ -1562,15 +1560,17 @@
   ],
   "expect": [
    {
-    "tool": "set_wifi",
+    "tool": "switch",
     "args": {
-     "enabled": "false"
+     "what": "wifi",
+     "on": "false"
     }
    },
    {
-    "tool": "set_bluetooth",
+    "tool": "switch",
     "args": {
-     "enabled": "false"
+     "what": "bluetooth",
+     "on": "false"
     }
    }
   ],
@@ -1587,9 +1587,10 @@
   ],
   "expect": [
    {
-    "tool": "disconnect_network",
+    "tool": "connect",
     "args": {
-     "name": "biuro"
+     "name": "biuro",
+     "disconnect": "true"
     }
    }
   ],
@@ -1605,7 +1606,7 @@
   ],
   "expect": [
    {
-    "tool": "connect_network",
+    "tool": "connect",
     "args": {
      "name": "hotspot"
     }
@@ -1623,7 +1624,7 @@
   ],
   "expect": [
    {
-    "tool": "connect_network",
+    "tool": "connect",
     "args": {
      "name": "home"
     }
@@ -1642,7 +1643,7 @@
   ],
   "expect": [
    {
-    "tool": "list_networks"
+    "tool": "list_connections"
    }
   ],
   "paraphrases": [
@@ -1652,7 +1653,7 @@
    "netia"
   ],
   "stubs": {
-   "list_networks": "Home 5G (saved, 80%)\nBiuro-Gosc (saved, 40%)\nNetia-1234 (60%)"
+   "list_connections": "Home 5G (saved, 80%)\nBiuro-Gosc (saved, 40%)\nNetia-1234 (60%)"
   }
  },
  {
@@ -1663,9 +1664,9 @@
   ],
   "expect": [
    {
-    "tool": "connect_bluetooth",
+    "tool": "connect",
     "args": {
-     "device": "sony|wh-1000"
+     "name": "sony|wh-1000"
     }
    }
   ],
@@ -1681,9 +1682,10 @@
   ],
   "expect": [
    {
-    "tool": "disconnect_bluetooth",
+    "tool": "connect",
     "args": {
-     "device": "airpods"
+     "name": "airpods",
+     "disconnect": "true"
     }
    }
   ],
@@ -1699,9 +1701,9 @@
   ],
   "expect": [
    {
-    "tool": "connect_bluetooth",
+    "tool": "connect",
     "args": {
-     "device": "mx"
+     "name": "mx"
     }
    }
   ],
@@ -1709,18 +1711,18 @@
    "podłącz myszkę"
   ],
   "stubs": {
-   "list_bluetooth": "Jakub's AirPods Pro (paired)\nSony WH-1000XM5 (paired)\nMX Master 3 (paired)",
-   "connect_bluetooth": [
+   "connect": [
     {
      "when": {
-      "device": "mx"
+      "name": "mx"
      },
      "result": "Connected MX Master 3."
     },
     {
      "error": "no paired device matches that; paired: Jakub's AirPods Pro, Sony WH-1000XM5, MX Master 3"
     }
-   ]
+   ],
+   "list_connections": "Jakub's AirPods Pro (paired)\nSony WH-1000XM5 (paired)\nMX Master 3 (paired)"
   }
  },
  {
@@ -1732,7 +1734,7 @@
   ],
   "expect": [
    {
-    "tool": "list_bluetooth"
+    "tool": "list_connections"
    }
   ],
   "paraphrases": [
@@ -1742,7 +1744,7 @@
    "sony"
   ],
   "stubs": {
-   "list_bluetooth": "Jakub's AirPods Pro (paired)\nSony WH-1000XM5 (paired, connected)\nMX Master 3 (paired)"
+   "list_connections": "Jakub's AirPods Pro (paired)\nSony WH-1000XM5 (paired, connected)\nMX Master 3 (paired)"
   }
  },
  {
@@ -1997,7 +1999,7 @@
   ],
   "expect": [
    {
-    "tool": "open_app|list_folder|open_file|show_in_files"
+    "tool": "open_app|list_folder|open_file"
    }
   ],
   "paraphrases": [
@@ -2023,28 +2025,6 @@
   ]
  },
  {
-  "name": "drawing app",
-  "prompt": "do I have any app for drawing?",
-  "tags": [
-   "single",
-   "answer"
-  ],
-  "expect": [
-   {
-    "tool": "search_apps"
-   }
-  ],
-  "paraphrases": [
-   "mam jakiś program do rysowania?"
-  ],
-  "answer": [
-   "krita|inkscape"
-  ],
-  "stubs": {
-   "search_apps": "Krita (org.kde.krita) — digital painting\nInkscape (org.inkscape.Inkscape) — vector graphics"
-  }
- },
- {
   "name": "private window",
   "prompt": "open a new private window in firefox",
   "tags": [
@@ -2063,7 +2043,17 @@
    "otwórz okno prywatne w firefoxie"
   ],
   "stubs": {
-   "list_app_actions": "firefox: new-window (New Window), new-private-window (New Private Window)"
+   "run_app_action": [
+    {
+     "when": {
+      "action": "private"
+     },
+     "result": "firefox: New Private Window."
+    },
+    {
+     "result": "firefox: new-window (New Window), new-private-window (New Private Window)"
+    }
+   ]
   }
  },
  {
@@ -2184,12 +2174,7 @@
    "42"
   ],
   "stubs": {
-   "web_search": "1. EUR to PLN - https://example.com/eur-pln\n   1 EUR = 4.25 PLN (15 Nov 2026).",
-   "inflation": [
-    {
-     "error": "2026 is this year's money: no inflation to work out. To change currencies, web_search the exchange rate"
-    }
-   ]
+   "web_search": "1. EUR to PLN - https://example.com/eur-pln\n   1 EUR = 4.25 PLN (15 Nov 2026)."
   }
  },
  {
@@ -2318,9 +2303,10 @@
   ],
   "expect": [
    {
-    "tool": "show_in_files",
+    "tool": "open_file",
     "args": {
-     "path": "lease"
+     "path": "lease",
+     "reveal": "true"
     }
    }
   ],
@@ -2486,7 +2472,7 @@
   ],
   "expect": [
    {
-    "tool": "search_text|search_file_contents",
+    "tool": "search_file_contents",
     "args": {
      "query": "dentist|denty"
     }
@@ -2499,8 +2485,14 @@
    "appointments|wizyty"
   ],
   "stubs": {
-   "search_text": "~/Dokumenty/appointments.md:3: dentist on Tuesday 10:00",
-   "search_file_contents": "~/Dokumenty/appointments.md — dentist on Tuesday 10:00"
+   "search_file_contents": [
+    {
+     "result": "~/Dokumenty/appointments.md:3: dentist on Tuesday 10:00"
+    },
+    {
+     "result": "~/Dokumenty/appointments.md — dentist on Tuesday 10:00"
+    }
+   ]
   }
  },
  {
@@ -2775,7 +2767,7 @@
   ],
   "expect": [
    {
-    "tool": "list_reminders"
+    "tool": "reminders"
    }
   ],
   "paraphrases": [
@@ -2785,7 +2777,7 @@
    "pizza|ola|20"
   ],
   "stubs": {
-   "list_reminders": "1. take the pizza out — today 10:20\n2. call Ola — tomorrow 18:00"
+   "reminders": "1. take the pizza out — today 10:20\n2. call Ola — tomorrow 18:00"
   }
  },
  {
@@ -2796,9 +2788,9 @@
   ],
   "expect": [
    {
-    "tool": "cancel_reminder",
+    "tool": "reminders",
     "args": {
-     "which": "pizza"
+     "cancel": "pizza"
     }
    }
   ],
@@ -2806,7 +2798,17 @@
    "usuń przypomnienie o pizzy"
   ],
   "stubs": {
-   "list_reminders": "1. take the pizza out — today 10:20\n2. call Ola — tomorrow 18:00"
+   "reminders": [
+    {
+     "when": {
+      "cancel": "pizza"
+     },
+     "result": "Cancelled: take the pizza out"
+    },
+    {
+     "result": "1. take the pizza out — today 10:20\n2. call Ola — tomorrow 18:00"
+    }
+   ]
   }
  },
  {
@@ -3210,28 +3212,6 @@
   }
  },
  {
-  "name": "recent copy",
-  "prompt": "what did I copy a few minutes ago?",
-  "tags": [
-   "single",
-   "answer"
-  ],
-  "expect": [
-   {
-    "tool": "clipboard_history"
-   }
-  ],
-  "paraphrases": [
-   "co skopiowałem kilka minut temu?"
-  ],
-  "answer": [
-   "szeroka"
-  ],
-  "stubs": {
-   "clipboard_history": "1. ul. Szeroka 5, Toruń\n2. https://example.com/recipe"
-  }
- },
- {
   "name": "copy text",
   "prompt": "copy my email address to the clipboard: jakub@example.com",
   "tags": [
@@ -3293,9 +3273,10 @@
   ],
   "expect": [
    {
-    "tool": "forget",
+    "tool": "remember",
     "args": {
-     "fact": "vegetarian|wegetaria"
+     "fact": "vegetarian|wegetaria",
+     "forget": "true"
     }
    }
   ],
@@ -3477,12 +3458,14 @@
   ],
   "expect": [
    {
-    "tool": "set_volume",
+    "tool": "set_level",
     "args": {
+     "what": "volume",
      "percent": "55|60|65|70|75|80"
     },
     "or_args": [
      {
+      "what": "volume",
       "change": "up"
      }
     ]
@@ -3495,7 +3478,7 @@
    "set the volume to 50"
   ],
   "forbid": [
-   "set_mute"
+   "switch"
   ]
  },
  {
@@ -3506,9 +3489,10 @@
   ],
   "expect": [
    {
-    "tool": "set_wifi",
+    "tool": "switch",
     "args": {
-     "enabled": "true"
+     "what": "wifi",
+     "on": "true"
     }
    }
   ],
@@ -3655,9 +3639,7 @@
    "answer",
    "local"
   ],
-  "stubs": {
-   "list_servers": "Programs listening for connections (127.0.0.1 and [::1]: only this computer; 0.0.0.0 and [::]: the network too; use http://localhost:PORT from here):\n- a system service: 127.0.0.1:631\n- flm: 127.0.0.1:8001 (FastFlowLM, serving a model on the NPU; OpenAI-compatible API at /v1)\n- lemond: 127.0.0.1:13305 (Lemonade Server; its OpenAI-compatible API is at /api/v1 on its main port, 13305 by default)\n- lemond: 127.0.0.1:9000 (Lemonade Server; its OpenAI-compatible API is at /api/v1 on its main port, 13305 by default)\n- node: [::1]:5173"
-  },
+  "stubs": {},
   "answer": [
    "13305"
   ],
@@ -3674,9 +3656,7 @@
    "local",
    "screen"
   ],
-  "stubs": {
-   "list_servers": "Programs listening for connections (127.0.0.1 and [::1]: only this computer; 0.0.0.0 and [::]: the network too; use http://localhost:PORT from here):\n- a system service: 127.0.0.1:631\n- flm: 127.0.0.1:8001 (FastFlowLM, serving a model on the NPU; OpenAI-compatible API at /v1)\n- lemond: 127.0.0.1:13305 (Lemonade Server; its OpenAI-compatible API is at /api/v1 on its main port, 13305 by default)\n- lemond: 127.0.0.1:9000 (Lemonade Server; its OpenAI-compatible API is at /api/v1 on its main port, 13305 by default)\n- node: [::1]:5173"
-  },
+  "stubs": {},
   "forbid": [
    "rewrite_selection"
   ],
@@ -3685,52 +3665,6 @@
   ],
   "paraphrases": [
    "[On screen: Terminal — “~/P/silverpanda”. Selected text: «https://x.com/someone/status/2124167260483035278?s=20»\n[/On screen]\n\nno, what port and url is it on"
-  ]
- },
- {
-  "name": "is ollama running",
-  "prompt": "is ollama running?",
-  "tags": [
-   "single",
-   "answer",
-   "local"
-  ],
-  "stubs": {
-   "list_servers": "Programs listening for connections (127.0.0.1 and [::1]: only this computer; 0.0.0.0 and [::]: the network too; use http://localhost:PORT from here):\n- a system service: 127.0.0.1:631\n- flm: 127.0.0.1:8001 (FastFlowLM, serving a model on the NPU; OpenAI-compatible API at /v1)\n- lemond: 127.0.0.1:13305 (Lemonade Server; its OpenAI-compatible API is at /api/v1 on its main port, 13305 by default)\n- lemond: 127.0.0.1:9000 (Lemonade Server; its OpenAI-compatible API is at /api/v1 on its main port, 13305 by default)\n- node: [::1]:5173"
-  },
-  "expect": [
-   {
-    "tool": "list_servers"
-   }
-  ],
-  "answer": [
-   "no|not|isn't|nie "
-  ],
-  "paraphrases": [
-   "czy działa ollama?"
-  ]
- },
- {
-  "name": "dev server port",
-  "prompt": "which port is my vite dev server on?",
-  "tags": [
-   "single",
-   "answer",
-   "local"
-  ],
-  "stubs": {
-   "list_servers": "Programs listening for connections (127.0.0.1 and [::1]: only this computer; 0.0.0.0 and [::]: the network too; use http://localhost:PORT from here):\n- a system service: 127.0.0.1:631\n- flm: 127.0.0.1:8001 (FastFlowLM, serving a model on the NPU; OpenAI-compatible API at /v1)\n- lemond: 127.0.0.1:13305 (Lemonade Server; its OpenAI-compatible API is at /api/v1 on its main port, 13305 by default)\n- lemond: 127.0.0.1:9000 (Lemonade Server; its OpenAI-compatible API is at /api/v1 on its main port, 13305 by default)\n- node: [::1]:5173"
-  },
-  "expect": [
-   {
-    "tool": "list_servers"
-   }
-  ],
-  "answer": [
-   "5173"
-  ],
-  "paraphrases": [
-   "na jakim porcie jest mój serwer deweloperski vite?"
   ]
  },
  {
@@ -3762,9 +3696,10 @@
   ],
   "expect": [
    {
-    "tool": "set_dark_mode",
+    "tool": "switch",
     "args": {
-     "enabled": "true"
+     "what": "dark_mode",
+     "on": "true"
     }
    }
   ],
@@ -3815,35 +3750,6 @@
   ]
  },
  {
-  "name": "inflation (pl)",
-  "prompt": "5070pln w 98 roku ile to teraz",
-  "stubs": {
-   "inflation": "5070 from 1998 is worth about 13379 in 2025 prices (PL: prices ×2.64, World Bank consumer price index; 2025 is the latest year it has)."
-  },
-  "expect": [
-   {
-    "tool": "inflation",
-    "args": {
-     "from_year": "98|1998|1990"
-    }
-   }
-  ],
-  "forbid": [
-   "calculate"
-  ],
-  "answer": [
-   "13"
-  ],
-  "tags": [
-   "single",
-   "answer",
-   "polish"
-  ],
-  "paraphrases": [
-   "how much is 100 dollars from 1990 worth today?"
-  ]
- },
- {
   "name": "shrink photos",
   "prompt": "make the photos in Pictures/Trip smaller, they're too big to send",
   "stubs": {
@@ -3874,14 +3780,15 @@
   "name": "scans to pdf",
   "prompt": "put all the jpg scans in Documents/Scans into one pdf called lease",
   "stubs": {
-   "images_to_pdf": "Made ~/Pictures/Edited/lease.pdf from 4 pictures (2.3 MB)"
+   "edit_image": "Made ~/Pictures/Edited/lease.pdf from 4 pictures (2.3 MB)"
   },
   "expect": [
    {
-    "tool": "images_to_pdf",
+    "tool": "edit_image",
     "args": {
      "files": "Scans",
-     "name": "lease"
+     "name": "lease",
+     "format": "pdf"
     }
    }
   ],
@@ -4030,7 +3937,7 @@
   "prompt": "find the screenshot from today in my pictures, turn it into a pdf and send it to my phone",
   "stubs": {
    "find_files": "~/Pictures/Screenshots/Screenshot From 2026-11-15 09-12-03.png (1.2 MB, 2026-11-15)\n~/Pictures/Screenshots/Screenshot From 2026-11-12 18-40-11.png (0.9 MB, 2026-11-12)",
-   "images_to_pdf": "Made ~/Pictures/Edited/screenshot.pdf from 1 pictures (180 KB)",
+   "edit_image": "Made ~/Pictures/Edited/screenshot.pdf from 1 pictures (180 KB)",
    "send_file": "Sent screenshot.pdf to jakubs-iphone with Taildrop."
   },
   "expect": [
@@ -4038,9 +3945,10 @@
     "tool": "find_files|list_folder"
    },
    {
-    "tool": "images_to_pdf",
+    "tool": "edit_image",
     "args": {
-     "files": "2026-11-15"
+     "files": "2026-11-15",
+     "format": "pdf"
     }
    },
    {
@@ -4071,8 +3979,6 @@
   ],
   "stubs": {
    "find_files": "~/Obrazy/Zrzuty ekranu/Zrzut ekranu z 2026-11-25 11-57-14.png (262 KB, 2026-11-25)\n~/Obrazy/Zrzuty ekranu/Zrzut ekranu z 2026-11-24 22-58-34.png (406 KB, 2026-11-24)",
-   "list_folder": "~/Obrazy/Zrzuty ekranu/Zrzut ekranu z 2026-11-25 11-57-14.png (262 KB, 2026-11-25)\n~/Obrazy/Zrzuty ekranu/Zrzut ekranu z 2026-11-24 22-58-34.png (406 KB, 2026-11-24)",
-   "list_devices": "jakubs-iphone (iOS, online)\nframework (linux, this device)",
    "send_file": [
     {
      "when": {
@@ -4090,7 +3996,9 @@
     {
      "error": "no device on the tailnet called that. Devices: jakubs-iphone (iOS), framework (linux)"
     }
-   ]
+   ],
+   "list_folder": "~/Obrazy/Zrzuty ekranu/Zrzut ekranu z 2026-11-25 11-57-14.png (262 KB, 2026-11-25)\n~/Obrazy/Zrzuty ekranu/Zrzut ekranu z 2026-11-24 22-58-34.png (406 KB, 2026-11-24)",
+   "list_devices": "jakubs-iphone (iOS, online)\nframework (linux, this device)"
   },
   "expect": [
    {

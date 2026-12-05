@@ -19,10 +19,10 @@ pub mod extract;
 pub mod files;
 pub mod groups;
 pub mod images;
-pub mod inflation;
 pub mod intents;
 pub mod localsearch;
 pub mod mail;
+pub mod merged;
 pub mod music;
 pub mod personal;
 pub mod research;
@@ -61,13 +61,10 @@ pub fn norm_name(text: &str) -> String {
         .to_string()
 }
 
-/// Tools folded into others. Models (ft2 was trained on them) still call the old names.
+/// Tools folded into others. Models (ft2 and ft3 were trained on them) still call
+/// the old names; `merged::forward` also rewrites their arguments.
 pub fn renamed(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "read_document" => "read_file",
-        "get_battery" | "get_datetime" => "get_status",
-        _ => return None,
-    })
+    merged::forward(name, &Args::new()).map(|(to, _)| to)
 }
 
 /// The tools that finish what a lookup started ("change it", "connect it"),
@@ -76,28 +73,15 @@ pub fn renamed(name: &str) -> Option<&'static str> {
 pub fn completes(lookup: &str) -> &'static [&'static str] {
     match lookup {
         "find_settings" | "get_setting" => &["change_setting"],
-        "list_bluetooth" => &["connect_bluetooth", "disconnect_bluetooth"],
-        "list_networks" => &["connect_network", "disconnect_network"],
+        "list_connections" => &["connect"],
         "list_devices" => &["send_file", "send_text"],
         "find_files" | "search_file_contents" | "list_folder" => &[
             "send_file",
             "ask_document",
             "read_file",
             "open_file",
-            "show_in_files",
         ],
-        "list_app_actions" => &["run_app_action"],
-        "get_status" => &[
-            "set_volume",
-            "set_mute",
-            "set_brightness",
-            "set_dark_mode",
-            "set_do_not_disturb",
-            "set_night_light",
-            "set_power_mode",
-            "set_wifi",
-            "set_bluetooth",
-        ],
+        "get_status" => &["switch", "set_level", "set_power_mode"],
         _ => &[],
     }
 }
@@ -119,7 +103,6 @@ pub fn reads_untrusted(tool: &str) -> bool {
             | "read_file"
             | "search_file_contents"
             | "get_events"
-            | "clipboard_history"
             | "read_window"
             | "look_at_image"
             | "find_contact"
@@ -142,7 +125,7 @@ pub fn guarded_after_untrusted(tool: &str) -> bool {
             | "draft_email"
             | "run_app_action"
             | "copy_to_clipboard"
-            | "connect_network"
+            | "connect"
             | "write_file"
             | "edit_file"
             | "move_file"
@@ -152,23 +135,16 @@ pub fn guarded_after_untrusted(tool: &str) -> bool {
 }
 
 /// Tools whose change `undo` can reverse (the window offers Undo on their pill).
-pub const UNDOABLE: [&str; 20] = [
+pub const UNDOABLE: [&str; 13] = [
     "edit_image",
-    "images_to_pdf",
     "write_file",
     "edit_file",
     "move_file",
     "make_folder",
     "trash_file",
     "create_event",
-    "set_dark_mode",
-    "set_do_not_disturb",
-    "set_night_light",
-    "set_volume",
-    "set_mute",
-    "set_brightness",
-    "set_wifi",
-    "set_bluetooth",
+    "switch",
+    "set_level",
     "set_power_mode",
     "change_setting",
     "set_reminder",
@@ -178,19 +154,13 @@ pub const UNDOABLE: [&str; 20] = [
 /// What to do with a lookup's result, appended to it so the model keeps the
 /// thread ("found it" → "now use it"). Only for results that found something.
 /// Tools whose results the window shows as a card instead of a pill.
-pub const CARDS: [&str; 3] = ["get_weather", "get_events", "list_reminders"];
+pub const CARDS: [&str; 3] = ["get_weather", "get_events", "reminders"];
 
 /// Actions whose short confirmation ("Dark mode on.") can be the whole answer to a
 /// request of that one action, without another round of the model.
-pub const CONFIRMS: [&str; 30] = [
-    "set_dark_mode",
-    "set_do_not_disturb",
-    "set_night_light",
-    "set_volume",
-    "set_mute",
-    "set_brightness",
-    "set_wifi",
-    "set_bluetooth",
+pub const CONFIRMS: [&str; 19] = [
+    "switch",
+    "set_level",
     "set_power_mode",
     "change_setting",
     "media_control",
@@ -199,14 +169,9 @@ pub const CONFIRMS: [&str; 30] = [
     "open_url",
     "open_file",
     "open_settings",
-    "connect_network",
-    "disconnect_network",
-    "connect_bluetooth",
-    "disconnect_bluetooth",
+    "connect",
     "set_reminder",
-    "cancel_reminder",
     "remember",
-    "forget",
     "undo",
     "copy_to_clipboard",
     "trash_file",
@@ -221,13 +186,11 @@ pub fn next_step(tool: &str) -> Option<&'static str> {
             "(To send one, pass its exact path to send_file; to answer what it says, ask_document with the question.)"
         }
         "list_devices" => "(To send something, pass one of these names to send_file or send_text.)",
-        "list_networks" => "(To connect, pass the network's name to connect_network.)",
-        "list_bluetooth" => "(To connect, pass the device's name to connect_bluetooth.)",
+        "list_connections" => "(To connect one, pass its name to connect.)",
         "find_settings" => {
             "(To change one, call change_setting with its schema, key and the new value.)"
         }
         "get_setting" => "(To change it, call change_setting with a new value.)",
-        "list_app_actions" => "(To do one, call run_app_action with the app and the action.)",
         "find_contact" => "(Answer with the details asked for.)",
         // The window shows these as a card.
         n if CARDS.contains(&n) => {
@@ -339,17 +302,6 @@ fn text(
     move |a| f(arg_str(a, key))
 }
 
-fn enabled() -> serde_json::Value {
-    obj(json!({"enabled": {"type": "boolean"}}), &["enabled"])
-}
-
-fn onoff(key: &'static str, what: &'static str) -> impl Fn(&Args) -> String + Send + Sync {
-    move |a| match crate::tool::arg_bool(a, key) {
-        Ok(on) => format!("Turn {what} {}", if on { "on" } else { "off" }),
-        Err(_) => format!("Change {what}"),
-    }
-}
-
 fn or(s: String, default: &str) -> String {
     if s.is_empty() { default.to_string() } else { s }
 }
@@ -367,23 +319,19 @@ video, photos, text editor, pdf, terminal, settings) to open their default app f
         Tool::new("open_url", "Open a web address in the default browser.", obj(json!({"url": {"type": "string"}}), &["url"]),
                   Safe, apps::open_url, text("url", |u| format!("Open {}", or(u, "a link")))),
         Tool::new("open_file", "Open (\"otwórz\") a file or folder with its default app, to show it to the user. Paths can be relative to the home \
-folder, start with ~, or start with a folder name like Downloads or Documents.", path(), Safe, files::open_file,
-                  text("path", |p| format!("Open {}", or(p, "a file")))),
-        Tool::new("show_in_files", "Show a file or folder in the file manager (opens its folder with it selected).",
-                  path(), Safe, intents::show_in_files, text("path", |p| format!("Show {} in Files", or(p, "it")))),
+folder, start with ~, or start with a folder name like Downloads or Documents. reveal true shows it in the file manager instead, \
+with its folder open and it selected.",
+                  obj(json!({"path": {"type": "string"}, "reveal": {"type": "boolean"}}), &["path"]), Safe, merged::open_file,
+                  |a| if a.get("reveal").is_some_and(|v| v == true || v == "true") {
+                      format!("Show {} in Files", or(arg_str(a, "path"), "it"))
+                  } else {
+                      format!("Open {}", or(arg_str(a, "path"), "a file"))
+                  }),
         Tool::new("play_music", "Play a song, album or artist from the user's own music library (not the web), in the \
 app they name (Gapless, Rhythmbox, Spotify…) or their default player. query: title, album or artist as said. Only \
 to play: to look a song up or send it, use find_files.",
                   obj(json!({"query": {"type": "string"}, "app": {"type": "string", "description": "Only when the user names one"}}), &["query"]),
                   Safe, music::play_music, text("query", |q| format!("Play {q}"))),
-        Tool::new("search_apps", "Search inside the user's apps, like the GNOME overview does: Calculator for sums, \
-Characters for emoji, Weather, Settings pages, Files, Contacts and more.",
-                  obj(json!({"query": {"type": "string"}}), &["query"]), Safe, intents::search_apps,
-                  text("query", |q| format!("Search apps for “{q}”"))),
-        Tool::new("open_search_result", "Open one of search_apps' results in its app.",
-                  obj(json!({"app": {"type": "string", "description": "The app's id from search_apps"},
-                             "id": {"type": "string"}, "query": {"type": "string", "description": "The search used"}}), &["app", "id"]),
-                  Safe, intents::open_search_result, |_| "Open the result".into()),
         Tool::new("open_terminal", "Open the user's terminal app in a folder (default: home).",
                   obj(json!({"folder": {"type": "string"}}), &[]), Safe, intents::open_terminal,
                   text("folder", |f| format!("Open a terminal in {}", or(f, "your home folder")))),
@@ -423,35 +371,18 @@ it first), with new_text. old_text must appear once, or pass all true to change 
         Tool::new("trash_file", "Move a file or folder to the Trash (it can be restored). Use it when the user asks to \
 delete or remove a file.", path(), Confirm, edit::trash_file,
                   text("path", |p| format!("Move {} to the Trash", or(p, "it")))),
-        Tool::new("search_text", "Search inside text files (notes, code, configs, CSV) in a folder for words, like \
-grep: returns file:line: matching line. For PDFs and office documents use search_file_contents.",
-                  obj(json!({"query": {"type": "string"},
-                             "folder": {"type": "string", "description": "Where to look (default: home)"}}), &["query"]),
-                  Safe, edit::search_text, text("query", |q| format!("Search text files for “{q}”"))),
         Tool::new("get_system_info", "Get OS, kernel, uptime, memory and disk space.", obj(json!({}), &[]), Safe,
                   system::get_system_info, |_| "Read system info".into()),
-        Tool::new("list_servers", "List the programs on this computer that listen for connections (local \
-servers: Lemonade, FastFlowLM, Ollama, web dev servers, databases) with their address and port. Use it for which \
-port or URL a program or service is on, or whether a server is running.", obj(json!({}), &[]), Safe,
-                  system::list_servers, |_| "List local servers".into()),
         Tool::new("calculate", "Work out arithmetic exactly; use it for any sum, percentage, average or \
 conversion instead of working it out yourself. expression: numbers with + - * / ^ and brackets. A percent of \
 something always has the % sign: \"15% of 240\", \"15 procent z 240\" and \"15 proc z 240\" are all \"15% * 240\", \
 never \"15 * 240\".",
                   obj(json!({"expression": {"type": "string"}}), &["expression"]), Safe,
                   system::calculate, |a| format!("Calculate {}", crate::tool::arg_str(a, "expression"))),
-        Tool::new("inflation", "What money from one year is worth in another year's prices (inflation): \
-\"5070 zł w 98 roku ile to teraz\", \"$100 from 1990 in today's money\". from_year: the year the amount is from \
-(98 is 1998). to_year: leave out for now. country: a code like PL or US, only when it isn't the user's own.",
-                  obj(json!({"amount": {"type": "number"}, "from_year": {"type": "integer"},
-                             "to_year": {"type": "integer"}, "country": {"type": "string"}}), &["amount", "from_year"]),
-                  Safe, inflation::inflation,
-                  |a| format!("Inflation since {}", crate::tool::arg_str(a, "from_year"))),
         Tool::new("remember", "Save a lasting fact or preference about the user for future chats \
-(e.g. 'Prefers metric units'). Only when the user asks or it's clearly useful later.",
-                  obj(json!({"fact": {"type": "string"}}), &["fact"]), Safe, brains::remember, |_| "Remember this".into()),
-        Tool::new("forget", "Forget a remembered fact.", obj(json!({"fact": {"type": "string"}}), &["fact"]), Safe,
-                  brains::forget, |_| "Forget this".into()),
+(e.g. 'Prefers metric units'). Only when the user asks or it's clearly useful later. forget true forgets a remembered fact.",
+                  obj(json!({"fact": {"type": "string"}, "forget": {"type": "boolean"}}), &["fact"]), Safe, merged::remember,
+                  |a| if a.get("forget").is_some_and(|v| v == true || v == "true") { "Forget this".into() } else { "Remember this".into() }),
         Tool::new("use_skill", "Get the steps of one of the user's saved skills, then follow them.",
                   obj(json!({"name": {"type": "string"}}), &["name"]), Safe, brains::use_skill,
                   text("name", |n| format!("Use the skill {n}"))),
@@ -460,9 +391,6 @@ steps: short numbered steps.",
                   obj(json!({"name": {"type": "string"}, "steps": {"type": "string"},
                              "description": {"type": "string", "description": "One line, optional"}}), &["name", "steps"]),
                   Safe, brains::save_skill, text("name", |n| format!("Save the skill {n}"))),
-        Tool::new("list_app_actions", "List the actions an app offers, e.g. New Private Window, Compose Message.",
-                  obj(json!({"app": {"type": "string"}}), &["app"]), Safe, apps::list_app_actions,
-                  text("app", |a| format!("Look at what {} can do", or(a, "the app")))),
         Tool::new("get_status", "Get dark mode, Do Not Disturb, Wi-Fi, volume, brightness, battery, and the date and \
 time.", obj(json!({}), &[]),
                   Safe, settings::get_status, |_| "Read settings".into()),
@@ -509,43 +437,38 @@ in_minutes, or at as HH:MM or YYYY-MM-DD HH:MM in local time (today's date is in
                   obj(json!({"text": {"type": "string", "description": "What to remind them of"},
                              "in_minutes": {"type": "number"}, "at": {"type": "string"}}), &[]),
                   Safe, crate::reminders::set_reminder, text("text", |t| format!("Remind you: {}", or(t, "timer")))),
-        Tool::new("list_reminders", "List the reminders and timers that are set.", obj(json!({}), &[]), Safe,
-                  crate::reminders::list_reminders, |_| "List reminders".into()),
-        Tool::new("cancel_reminder", "Cancel a reminder or timer by what it's about or its time.",
-                  obj(json!({"which": {"type": "string"}}), &[]), Safe, crate::reminders::cancel_reminder,
-                  text("which", |w| format!("Cancel the reminder {}", or(w, "")))),
+        Tool::new("reminders", "List the reminders and timers that are set; cancel: cancel one by what it's about or \
+its time.", obj(json!({"cancel": {"type": "string", "description": "Only to cancel one"}}), &[]), Safe, merged::reminders,
+                  |a| match arg_str(a, "cancel").as_str() {
+                      "" => "List reminders".into(),
+                      w => format!("Cancel the reminder {w}"),
+                  }),
         Tool::new("rewrite_selection", "Rewrite the text the user has selected (highlighted) in any app: proofread, \
 shorten, make it formal, translate… The result goes to the clipboard to paste. Use it for \"this\", \"the selected \
 text\", \"popraw to\". You can't see the selection; this tool reads it, so call it instead of asking for the text.", obj(json!({"instruction": {"type": "string", "description": "What to do with it, e.g. proofread"},
                              "text": {"type": "string", "description": "Only when the user gave the text in the message"}}), &["instruction"]),
                   Safe, settings::rewrite_selection, text("instruction", |i| format!("Rewrite the selection: {}", or(i, "proofread")))),
-        Tool::new("clipboard_history", "What the user copied recently, newest first (text only). Use it for \"what I \
-copied\", \"the link from before\", \"paste that address\". query keeps only clips with those words.",
-                  obj(json!({"query": {"type": "string"}}), &[]), Safe, settings::clipboard_history,
-                  |_| "Look at what you copied".into()),
-        Tool::new("set_dark_mode", "Turn the dark style on or off.", enabled(), Safe, settings::set_dark_mode,
-                  onoff("enabled", "dark mode")),
-        Tool::new("set_do_not_disturb", "Turn Do Not Disturb (hide notification banners) on or off.", enabled(), Safe,
-                  settings::set_do_not_disturb, onoff("enabled", "Do Not Disturb")),
-        Tool::new("set_volume", "Set the output volume: percent (0-100) for a number, or change up or down for \
-louder or quieter without one (\"głośniej\", \"ciszej\", \"ścisz trochę\", \"podgłośnij\"): a step from where it is now.",
-                  obj(json!({"percent": {"type": "integer", "minimum": 0, "maximum": 100},
-                             "change": {"type": "string", "enum": ["up", "down"]}}), &[]), Safe,
-                  settings::set_volume, |a| match arg_str(a, "change").as_str() {
-                      "up" => "Turn the volume up".into(),
-                      "down" => "Turn the volume down".into(),
-                      _ => format!("Set volume to {}%", arg_str(a, "percent")),
+        Tool::new("switch", "Turn a setting on or off: dark_mode (the dark style), do_not_disturb (hide notification \
+banners), night_light (warmer screen colors), wifi (off disconnects the network), bluetooth (off disconnects its \
+devices), mute (the sound output).",
+                  obj(json!({"what": {"type": "string", "enum": merged::SWITCHES}, "on": {"type": "boolean"}}), &["what", "on"]),
+                  Safe, merged::switch, |a| {
+                      let what = arg_str(a, "what").replace('_', " ");
+                      let on = a.get("on").is_some_and(|v| v == true || v == "true");
+                      format!("Turn {} {}", or(what, "a setting"), if on { "on" } else { "off" })
                   }),
-        Tool::new("set_mute", "Mute or unmute the sound output.", obj(json!({"muted": {"type": "boolean"}}), &["muted"]),
-                  Safe, settings::set_mute, onoff("muted", "mute")),
-        Tool::new("set_brightness", "Set the screen brightness: percent (1-100) for a number, or change up or down when \
-the screen is too dark or too bright (\"rozjaśnij\", \"przyciemnij\"): a step from where it is now.",
-                  obj(json!({"percent": {"type": "integer", "minimum": 1, "maximum": 100},
-                             "change": {"type": "string", "enum": ["up", "down"]}}), &[]), Safe,
-                  settings::set_brightness, |a| match arg_str(a, "change").as_str() {
-                      "up" => "Turn the brightness up".into(),
-                      "down" => "Turn the brightness down".into(),
-                      _ => format!("Set brightness to {}%", arg_str(a, "percent")),
+        Tool::new("set_level", "Set the volume or the screen brightness: percent (0-100) for a number, or change up \
+or down without one (\"głośniej\", \"ciszej\", \"ścisz trochę\", \"rozjaśnij\", \"przyciemnij\"): a step from where it is now.",
+                  obj(json!({"what": {"type": "string", "enum": ["volume", "brightness"]},
+                             "percent": {"type": "integer", "minimum": 0, "maximum": 100},
+                             "change": {"type": "string", "enum": ["up", "down"]}}), &["what"]), Safe,
+                  merged::set_level, |a| {
+                      let what = or(arg_str(a, "what"), "volume");
+                      match arg_str(a, "change").as_str() {
+                          "up" => format!("Turn the {what} up"),
+                          "down" => format!("Turn the {what} down"),
+                          _ => format!("Set {what} to {}%", arg_str(a, "percent")),
+                      }
                   }),
         Tool::new("set_power_mode", "Set the power mode: power-saver, balanced or performance.",
                   obj(json!({"mode": {"type": "string", "enum": ["power-saver", "balanced", "performance"]}}), &["mode"]),
@@ -553,8 +476,6 @@ the screen is too dark or too bright (\"rozjaśnij\", \"przyciemnij\"): a step f
                       let label = settings::POWER_MODES.iter().find(|(k, _)| *k == m).map(|(_, l)| l.to_string());
                       format!("Set power mode to {}", label.unwrap_or(m))
                   })),
-        Tool::new("set_night_light", "Turn Night Light (warmer screen colors) on or off.", enabled(), Safe,
-                  settings::set_night_light, onoff("enabled", "Night Light")),
         Tool::new("find_settings", "Find GNOME settings by words, e.g. 'text scaling' or 'touchpad tap'. \
 Returns schema and key names to use with get_setting and change_setting.",
                   obj(json!({"query": {"type": "string"}}), &["query"]), Safe, settings::find_settings,
@@ -583,27 +504,17 @@ address, a link. For the last answer, pass its text. Not for files: to send a fi
                   obj(json!({"text": {"type": "string"}, "device": {"type": "string", "description": "Device name"},
                              "title": {"type": "string", "description": "A short name for the note"}}), &["text", "device"]),
                   Safe, connect::send_text, |a| format!("Send a note to {}", or(arg_str(a, "device"), "a device"))),
-        Tool::new("set_wifi", "Turn Wi-Fi on or off. Turning it off disconnects the network.", enabled(), Safe,
-                  settings::set_wifi, onoff("enabled", "Wi-Fi")),
-        Tool::new("set_bluetooth", "Turn Bluetooth on or off. Turning it off disconnects Bluetooth devices.", enabled(),
-                  Safe, settings::set_bluetooth, onoff("enabled", "Bluetooth")),
-        Tool::new("list_networks", "List saved networks (Wi-Fi, wired, VPN) and which are connected or in range.",
-                  obj(json!({}), &[]), Safe, connect::list_networks, |_| "List saved networks".into()),
-        Tool::new("connect_network", "Connect to a saved Wi-Fi network, wired connection or VPN by name.",
-                  obj(json!({"name": {"type": "string"}}), &["name"]), Safe, connect::connect_network,
-                  text("name", |n| format!("Connect to {}", or(n, "a network")))),
-        Tool::new("disconnect_network", "Disconnect a connected network or VPN by name.",
-                  obj(json!({"name": {"type": "string"}}), &["name"]), Safe, connect::disconnect_network,
-                  text("name", |n| format!("Disconnect {}", or(n, "a network")))),
-        Tool::new("list_bluetooth", "List paired Bluetooth devices (headphones, mice…) and which are connected. \
-To connect one, call connect_bluetooth right away (it finds the device by everyday name).",
-                  obj(json!({}), &[]), Safe, connect::list_bluetooth, |_| "List Bluetooth devices".into()),
-        Tool::new("connect_bluetooth", "Connect a paired Bluetooth device by name, e.g. 'AirPods'. \
-Turns Bluetooth on if needed.", obj(json!({"device": {"type": "string"}}), &["device"]), Safe,
-                  connect::connect_bluetooth, text("device", |d| format!("Connect {}", or(d, "a device")))),
-        Tool::new("disconnect_bluetooth", "Disconnect a connected Bluetooth device by name.",
-                  obj(json!({"device": {"type": "string"}}), &["device"]), Safe, connect::disconnect_bluetooth,
-                  text("device", |d| format!("Disconnect {}", or(d, "a device")))),
+        Tool::new("list_connections", "List saved networks (Wi-Fi, wired, VPN) and paired Bluetooth devices \
+(headphones, mice…), and which are connected or in range. To connect one, call connect right away (it finds it by \
+everyday name).", obj(json!({"kind": {"type": "string", "enum": ["network", "bluetooth"]}}), &[]), Safe,
+                  merged::list_connections, |_| "List networks and devices".into()),
+        Tool::new("connect", "Connect a saved network (Wi-Fi, wired, VPN) or a paired Bluetooth device (e.g. \
+'AirPods') by name; disconnect true disconnects it. Turns Bluetooth on if needed.",
+                  obj(json!({"name": {"type": "string"}, "disconnect": {"type": "boolean"}}), &["name"]), Safe,
+                  merged::connect, |a| {
+                      let off = a.get("disconnect").is_some_and(|v| v == true || v == "true");
+                      format!("{} {}", if off { "Disconnect" } else { "Connect" }, or(arg_str(a, "name"), "it"))
+                  }),
         Tool::new("save_screenshot", "Take a new screenshot now and save it as a file, to send, share or keep. \
 Returns its path. To find a screenshot taken before (\"the screenshot from today\"), use find_files instead.",
                   obj(json!({}), &[]), Safe, system_actions::save_screenshot, |_| "Take a screenshot".into()),
@@ -614,23 +525,27 @@ only for you and isn't kept; use save_screenshot for one to send or keep.", obj(
                   system_actions::look_at_image, text("path", |p| format!("Look at {}", or(p, "an image")))),
         Tool::new("edit_image", "Change pictures: make them smaller (resize: 50% or the longest side in pixels, \
 like 1920), convert (format: jpg, png, webp, tif), compress (quality 1-100), turn them (rotate: 90, 180, 270) or take \
-out the location and camera details (remove_location true). files: one picture, or several with * and ? in the name \
-(Pictures/Trip/*.jpg). The results go to Pictures/Edited; the originals stay as they are.",
+out the location and camera details (remove_location true). format pdf puts them into one PDF, a page each, in name \
+order (name: the PDF's name). files: one picture, or several with * and ? in the name (Pictures/Trip/*.jpg). The \
+results go to Pictures/Edited; the originals stay as they are.",
                   obj(json!({"files": {"type": "string"}, "resize": {"type": "string"}, "format": {"type": "string"},
                              "quality": {"type": "integer"}, "rotate": {"type": "integer"},
-                             "remove_location": {"type": "boolean"}}), &["files"]), Safe,
-                  images::edit_image, text("files", |p| format!("Edit {}", or(p, "pictures")))),
-        Tool::new("images_to_pdf", "Put pictures into one PDF, a page each, in name order. files: one picture or \
-several with * and ? in the name (Pictures/Scans/*.jpg); name: the PDF's name. It goes to Pictures/Edited.",
-                  obj(json!({"files": {"type": "string"}, "name": {"type": "string"}}), &["files"]), Safe,
-                  images::images_to_pdf, text("files", |p| format!("Make a PDF of {}", or(p, "the pictures")))),
+                             "remove_location": {"type": "boolean"}, "name": {"type": "string"}}), &["files"]), Safe,
+                  merged::edit_image, |a| if arg_str(a, "format").eq_ignore_ascii_case("pdf") {
+                      format!("Make a PDF of {}", or(arg_str(a, "files"), "the pictures"))
+                  } else {
+                      format!("Edit {}", or(arg_str(a, "files"), "pictures"))
+                  }),
         Tool::new("read_window", "Read the text of the focused window (web page, document, email…) and what's selected \
 in it. Use it when the user says this, here, or asks about what they're looking at.",
                   obj(json!({"app": {"type": "string", "description": "Only to pick a window other than the focused one"}}), &[]),
                   Safe, screen::read_window, text("app", |a| format!("Read {}", or(a, "the window")))),
-        Tool::new("search_file_contents", "Search inside the user's files (documents, PDFs, notes) for words, \
-using GNOME's file index. Returns files and matching snippets.", obj(json!({"query": {"type": "string"}}), &["query"]),
-                  Safe, localsearch::search_file_contents, text("query", |q| format!("Search files for “{q}”"))),
+        Tool::new("search_file_contents", "Search inside the user's files for words: documents, PDFs and notes \
+through GNOME's file index, or, with folder, the text files of that folder (code, notes, configs, CSV) like grep. \
+Returns files and matching lines.",
+                  obj(json!({"query": {"type": "string"},
+                             "folder": {"type": "string", "description": "Only to search one folder's text files"}}), &["query"]),
+                  Safe, merged::search_file_contents, text("query", |q| format!("Search files for “{q}”"))),
         Tool::new("get_events", "Get calendar events. when: today, tomorrow, this week, next week, a weekday or a \
 date like 2026-11-20.", obj(json!({"when": {"type": "string"}}), &[]), Safe, personal::get_events,
                   text("when", |w| format!("Check the calendar ({})", or(w, "today")))),
@@ -660,9 +575,10 @@ tools; the home folder is shared). For building, compiling, git, scripts. Output
                   obj(json!({"command": {"type": "string"}, "folder": {"type": "string", "description": "Working folder"}}), &["command"]),
                   Confirm, system_actions::run_command, |_| "Run a command in the zed toolbox".into())
             .with_detail(system_actions::command_detail),
-        Tool::new("run_app_action", "Run one of an app's actions, e.g. app firefox, action New Private Window.",
-                  obj(json!({"app": {"type": "string"}, "action": {"type": "string"}}), &["app", "action"]), Safe,
-                  apps::run_app_action, |a| format!("{}: {}", or(arg_str(a, "app"), "App"), arg_str(a, "action"))),
+        Tool::new("run_app_action", "Run one of an app's actions, e.g. app firefox, action New Private Window. Leave \
+action out to list what the app can do.",
+                  obj(json!({"app": {"type": "string"}, "action": {"type": "string"}}), &["app"]), Safe,
+                  apps::run_app_action, |a| format!("{}: {}", or(arg_str(a, "app"), "App"), or(arg_str(a, "action"), "what it can do"))),
     ]
 }
 
@@ -734,9 +650,23 @@ mod tests {
     #[test]
     fn same_tools_and_risks_as_the_python_app() {
         let names: Vec<String> = all().into_iter().map(|t| t.name).collect();
-        assert_eq!(names.len(), 78, "{names:?}");
+        assert_eq!(names.len(), 57, "{names:?}");
         // Folded tools forward to one that exists, and aren't offered themselves.
-        for old in ["read_document", "get_battery", "get_datetime"] {
+        for old in [
+            "read_document",
+            "get_battery",
+            "get_datetime",
+            "set_dark_mode",
+            "set_volume",
+            "connect_bluetooth",
+            "list_networks",
+            "cancel_reminder",
+            "search_text",
+            "images_to_pdf",
+            "show_in_files",
+            "forget",
+            "list_app_actions",
+        ] {
             assert!(!names.contains(&old.to_string()), "{old}");
             assert!(
                 names.iter().any(|n| Some(n.as_str()) == renamed(old)),

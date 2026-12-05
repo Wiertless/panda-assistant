@@ -48,8 +48,6 @@ pub struct Variant {
     pub self_info: Option<String>,
     /// Screen context only when the question refers to it.
     pub context_rule: Option<bool>,
-    /// The list_servers tool.
-    pub local_servers: Option<bool>,
     /// Thinking before every request (the app's Think First toggle).
     pub think: Option<bool>,
     /// The plan tool (default on).
@@ -367,7 +365,6 @@ pub fn run(
         crate::flm::self_info(crate::flm::Backend::Lemonade, crate::flm::LEMONADE_URL)
     });
     agent.context_rule = v.context_rule.unwrap_or(true);
-    agent.local_servers = v.local_servers.unwrap_or(false);
     agent.planning = v.planning.unwrap_or(true);
     agent.quick_confirm = v.quick_confirm.unwrap_or(true);
     if v.think == Some(true) {
@@ -728,7 +725,7 @@ mod tests {
         assert!(dark.len() >= 3);
         assert!(
             dark.iter()
-                .all(|s| s.expect[0].tool == "set_dark_mode" && s.tags == ["single"])
+                .all(|s| s.expect[0].tool == "switch" && s.tags == ["single"])
         );
         assert!(
             all.iter().all(|s| !s.tags.is_empty()),
@@ -854,6 +851,8 @@ mod tests {
             None,
         );
         assert!(o.passed, "{}", o.why);
-        assert_eq!(o.calls[0].0, "set_dark_mode");
+        // ft3 still says set_dark_mode: it runs as switch with its arguments rewritten.
+        assert_eq!(o.calls[0].0, "switch");
+        assert_eq!(o.calls[0].1["what"], "dark_mode");
     }
 }
