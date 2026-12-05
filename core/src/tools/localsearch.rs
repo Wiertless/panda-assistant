@@ -328,17 +328,35 @@ pub fn document_text(path: &Path, pages: u32) -> Result<String, ToolError> {
         text = out.stdout;
     }
     if text.trim().is_empty() {
-        return Err(ToolError::cannot(match direct_error {
+        let cannot = direct_error.is_some();
+        let why = match direct_error {
             Some(e) if e.contains("pdftotext") || e.contains("No such file") => format!(
                 "{} can't be read: reading PDFs needs pdftotext (the poppler-utils package)",
                 short(path)
             ),
             Some(e) => format!("{} can't be read: {e}", short(path)),
+            // Asked "how big is it and when was it taken?" the model tried read_file.
             None => format!(
-                "{} has no text to read (a picture, audio or video?); look_at_image shows pictures",
-                short(path)
+                "{} has no text to read (a picture, audio or video?){}; look_at_image shows pictures",
+                short(path),
+                std::fs::metadata(path)
+                    .ok()
+                    .map(|m| {
+                        let when = m
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .and_then(|d| glib::DateTime::from_unix_local(d.as_secs() as i64).ok())
+                            .and_then(|t| t.format("%Y-%m-%d %H:%M").ok())
+                            .map(|s| format!(", modified {s}"))
+                            .unwrap_or_default();
+                        format!(" ({}{when})", super::files::size(m.len()))
+                    })
+                    .unwrap_or_default()
             ),
-        }));
+        };
+        // A picture's size and date answer "how big is it?": let the model say so.
+        return Err(if cannot { ToolError::cannot(why) } else { ToolError(why) });
     }
     Ok(text)
 }

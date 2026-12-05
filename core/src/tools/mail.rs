@@ -482,13 +482,23 @@ fn fetch(imap: &mut Imap, uids: &[u32], bytes: usize) -> Result<Vec<Mail>, ToolE
 /// "Tue, 17 Nov 2026 07:48:16 -0000" as "Tuesday 2026-11-17 08:48" in `tz`, the
 /// same shape as the prompt's date line: small models misread raw RFC 2822 dates.
 fn mail_date(raw: &str, tz: &glib::TimeZone) -> String {
+    let now = glib::DateTime::now(tz).ok();
     mail_time(raw)
         .and_then(|t| {
-            t.to_timezone(tz)
-                .ok()?
-                .format("%A %Y-%m-%d %H:%M")
-                .ok()
-                .map(|s| s.to_string())
+            let t = t.to_timezone(tz).ok()?;
+            let full = t.format("%A %Y-%m-%d %H:%M").ok()?.to_string();
+            // The model counted Friday's mail as "today" on a Saturday: say it.
+            let days = now.as_ref().map(|n| {
+                (n.ymd().0, n.day_of_year()) == (t.ymd().0, t.day_of_year())
+            });
+            let yesterday = now.as_ref().and_then(|n| n.add_days(-1).ok()).map(|y| {
+                (y.ymd().0, y.day_of_year()) == (t.ymd().0, t.day_of_year())
+            });
+            Some(match (days, yesterday) {
+                (Some(true), _) => format!("today, {full}"),
+                (_, Some(true)) => format!("yesterday, {full}"),
+                _ => full,
+            })
         })
         .unwrap_or_else(|| raw.to_string())
 }
@@ -546,26 +556,50 @@ fn text_search(query: &str) -> String {
         .join(" ")
 }
 
-pub fn search_mail(_: &Context, args: &Args) -> ToolResult {
+pub fn search_mail(ctx: &Context, args: &Args) -> ToolResult {
     // Only words go into the IMAP command: no quotes, backslashes or line breaks.
     let query: String = arg_str(args, "query")
         .chars()
         .filter(|c| !matches!(c, '"' | '\\' | '\r' | '\n'))
         .collect();
     let query = query.trim();
-    let count = arg_count(args, PER_PAGE, 30);
-    // The same search again soon after ("and the rest?") gets the next, older page:
-    // the small model repeats the call rather than reading further in its result.
+    let request = ctx.request.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // "20 latest emails": the model often leaves the number out.
+    let count = arg_count(args, asked_count(&request).unwrap_or(PER_PAGE), 30);
+    // The same search again soon after, when the user asks for more ("and the rest?"),
+    // gets the next, older page: the small model repeats the call rather than reading
+    // further in its result. Other repeats ("which need a reply?") start over.
     let skip = {
         let mut last = LAST_SEARCH.lock().unwrap_or_else(|e| e.into_inner());
         let skip = match &*last {
-            Some((q, shown, at)) if q == query && at.elapsed() < Duration::from_secs(600) => *shown,
+            Some((q, shown, at))
+                if q == query
+                    && at.elapsed() < Duration::from_secs(600)
+                    && asks_for_more(&request) =>
+            {
+                *shown
+            }
             _ => 0,
         };
         *last = Some((query.to_string(), skip + count, std::time::Instant::now()));
         skip
     };
     search(query, skip, count)
+}
+
+/// A number of messages in the user's words ("20 latest emails", "ostatnie 5 maili").
+fn asked_count(request: &str) -> Option<usize> {
+    static N: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{1,2})\b").unwrap());
+    let n: usize = N.captures(request)?[1].parse().ok()?;
+    (1..=30).contains(&n).then_some(n)
+}
+
+/// The user wants what wasn't listed yet.
+fn asks_for_more(request: &str) -> bool {
+    static MORE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(more|rest|others?|next|older|else|remaining|reszt\w*|więcej|wiecej|pozostał\w*|inne|innych|starsz\w*|dalej|kolejn\w*|następn\w*)\b").unwrap()
+    });
+    MORE.is_match(request)
 }
 
 /// Page `skip`.. of the mail matching `query` (all of it when empty), newest first.
@@ -582,7 +616,7 @@ pub fn search(query: &str, skip: usize, count: usize) -> ToolResult {
     let mut total = 0;
     let mut errors = vec![];
     for a in accounts()? {
-        let got = (|| -> Result<(usize, Vec<Mail>), ToolError> {
+        let once = || -> Result<(usize, Vec<Mail>), ToolError> {
             let mut imap = login(&a)?;
             imap.cmd("EXAMINE INBOX")?;
             let search = if query.is_empty() {
@@ -610,7 +644,9 @@ pub fn search(query: &str, skip: usize, count: usize) -> ToolResult {
             let mails = fetch(&mut imap, &newest, bytes)?;
             let _ = imap.cmd("LOGOUT");
             Ok((uids.len(), mails))
-        })();
+        };
+        // Gmail now and then times out signing in (os error 11): one more try.
+        let got = once().or_else(|_| once());
         match got {
             Ok((n, m)) => {
                 total += n;
@@ -629,6 +665,17 @@ pub fn search(query: &str, skip: usize, count: usize) -> ToolResult {
     }
     found.sort_by_key(|(_, m)| std::cmp::Reverse((m.time, m.uid)));
     let page: Vec<_> = found.into_iter().skip(skip).take(count).collect();
+    {
+        let mut listed = LISTED.lock().unwrap_or_else(|e| e.into_inner());
+        if skip == 0 {
+            listed.clear();
+        }
+        listed.extend(
+            page.iter()
+                .enumerate()
+                .map(|(i, (a, m))| (skip + i + 1, a.clone(), m.uid)),
+        );
+    }
     if page.is_empty() {
         *LAST_SEARCH.lock().unwrap_or_else(|e| e.into_inner()) = None;
         return Ok(format!(
@@ -636,28 +683,68 @@ pub fn search(query: &str, skip: usize, count: usize) -> ToolResult {
         ));
     }
     // The model once called an older mail "the newest" from this list: say which it is.
+    // A long list goes without the start of each text: listing 20 with them, the
+    // model lost its place and repeated one subject a dozen times.
+    let short = count > PER_PAGE;
     let lines: Vec<String> = page
         .iter()
         .enumerate()
         .map(|(i, (acct, m))| {
             format!(
-                "{}. [{acct}:{}] {} — {} ({}{})\n  {}",
+                "{}. [{acct}:{}] {} — {} ({}{}){}",
                 skip + i + 1,
                 m.uid,
                 m.from,
                 m.subject,
                 m.date,
                 if skip + i == 0 { ", the newest" } else { "" },
-                one_line(&m.text, if count > PER_PAGE { 120 } else { SNIPPET })
+                if short {
+                    String::new()
+                } else {
+                    format!("\n  {}", one_line(&m.text, SNIPPET))
+                }
             )
         })
         .collect();
     let range = format!("{}–{} of {total}", skip + 1, skip + page.len());
     let older = if skip > 0 { ", older than the ones listed before" } else { "" };
+    // "What mail did I get today?" was answered with yesterday's: count today's.
+    let today = page.iter().filter(|(_, m)| m.date.starts_with("today")).count();
+    let older = if skip == 0 && query.is_empty() {
+        format!("{older}; {today} of them arrived today")
+    } else {
+        older.to_string()
+    };
     Ok(format!(
-        "Mail matching “{query}”, newest first ({range}{older}){tail}:\n{}\nread_mail with an id in brackets reads the whole message. Asking search_mail the same again lists the next, older ones.",
+        "Mail matching “{query}”, newest first ({range}{older}){tail}:\n{}\nread_mail with an id in brackets (or its number here) reads the whole message. When the user asks for more, the same search_mail lists the next, older ones.",
         lines.join("\n")
     ))
+}
+
+/// What the last searches listed: (number shown, account, uid), so read_mail can take "1".
+static LISTED: std::sync::Mutex<Vec<(usize, String, u32)>> = std::sync::Mutex::new(vec![]);
+
+/// read_mail's id: "[acct:uid]", or a number from the last list (its position, or a
+/// uid), or anything else meaning the newest listed. The note says which was taken.
+fn resolve_id(id: &str) -> Result<(String, u32, &'static str), ToolError> {
+    let id = id.trim().trim_matches(['[', ']']).trim();
+    if let Some((a, u)) = id.rsplit_once(':')
+        && let Ok(u) = u.trim().parse::<u32>()
+    {
+        return Ok((a.trim().to_string(), u, ""));
+    }
+    let listed = LISTED.lock().unwrap_or_else(|e| e.into_inner());
+    let n = id.trim_start_matches('#').parse::<usize>().ok();
+    let hit = n
+        .and_then(|n| listed.iter().find(|(pos, _, _)| *pos == n))
+        .or_else(|| n.and_then(|n| listed.iter().find(|(_, _, uid)| *uid as usize == n)));
+    if let Some((_, a, u)) = hit {
+        return Ok((a.clone(), *u, ""));
+    }
+    match listed.iter().min_by_key(|(pos, _, _)| *pos) {
+        Some((_, a, u)) if n.is_none() => Ok((a.clone(), *u, "(No id given: this is the newest message listed.)\n")),
+        _ => Err("give the id search_mail showed, like [name@example.com:1234]".into()),
+    }
 }
 
 /// The last search (query, how many it has listed, when), for "the rest".
@@ -665,14 +752,7 @@ static LAST_SEARCH: std::sync::Mutex<Option<(String, usize, std::time::Instant)>
     std::sync::Mutex::new(None);
 
 pub fn read_mail(_: &Context, args: &Args) -> ToolResult {
-    let id = arg_str(args, "id");
-    let id = id.trim().trim_matches(['[', ']']);
-    let (acct, uid) = id
-        .rsplit_once(':')
-        .and_then(|(a, u)| Some((a.to_string(), u.parse::<u32>().ok()?)))
-        .ok_or_else(|| {
-            ToolError::from("give the id search_mail showed, like [name@example.com:1234]")
-        })?;
+    let (acct, uid, note) = resolve_id(&arg_str(args, "id"))?;
     let a = accounts()?
         .into_iter()
         .find(|a| a.email.eq_ignore_ascii_case(&acct))
@@ -685,7 +765,7 @@ pub fn read_mail(_: &Context, args: &Args) -> ToolResult {
     let _ = imap.cmd("LOGOUT");
     let text: String = m.text.trim().chars().take(12_000).collect();
     Ok(format!(
-        "From: {}\nSubject: {}\nDate: {}\n\n{text}",
+        "{note}From: {}\nSubject: {}\nDate: {}\n\n{text}",
         m.from, m.subject, m.date
     ))
 }
@@ -784,5 +864,29 @@ mod tests {
         assert_eq!(m[0].uid, 7410);
         assert_eq!(m[0].text, "Thank you for registering.");
         assert_eq!(m[0].time, 1796328600);
+    }
+}
+
+#[cfg(test)]
+mod request_tests {
+    use super::*;
+
+    #[test]
+    fn counts_paging_and_ids() {
+        assert_eq!(asked_count("20 latest emails"), Some(20));
+        assert_eq!(asked_count("ostatnie 5 maili"), Some(5));
+        assert_eq!(asked_count("mail from 2024"), None);
+        assert_eq!(asked_count("what did Ola write"), None);
+        assert!(asks_for_more("ok what are the rest about"));
+        assert!(asks_for_more("a pozostałe?"));
+        assert!(!asks_for_more("which of them need a reply from me?"));
+        *LISTED.lock().unwrap() = vec![(1, "a@x.pl".into(), 188), (2, "b@x.pl".into(), 7405)];
+        assert_eq!(resolve_id("[b@x.pl:9]").unwrap().1, 9);
+        assert_eq!(resolve_id("2").unwrap().0, "b@x.pl");
+        assert_eq!(resolve_id("188").unwrap().1, 188);
+        let (a, u, note) = resolve_id("newest").unwrap();
+        assert_eq!((a.as_str(), u), ("a@x.pl", 188));
+        assert!(!note.is_empty());
+        assert!(resolve_id("99").is_err());
     }
 }

@@ -19,7 +19,7 @@ use crate::flm::FlmClient;
 use crate::tool::{Args, Tool};
 
 /// Tools that only look things up: they run for real.
-const READ_ONLY: [&str; 26] = [
+const READ_ONLY: [&str; 32] = [
     "list_folder",
     "find_files",
     "read_file",
@@ -46,6 +46,12 @@ const READ_ONLY: [&str; 26] = [
     "get_setting",
     "list_reminders",
     "use_skill",
+    "look_at_image",
+    "read_window",
+    "get_battery",
+    "get_datetime",
+    "read_document",
+    "list_app_actions",
 ];
 
 #[derive(Default)]
@@ -60,6 +66,10 @@ impl Callbacks for Recorder {
     }
     fn retract(&self) {
         self.text.lock().unwrap().clear();
+        self.steps.lock().unwrap().push(json!({"retract": true}));
+    }
+    fn notice(&self, text: &str) {
+        self.steps.lock().unwrap().push(json!({"notice": text}));
     }
     fn tool_started(&self, name: &str, summary: &str) {
         self.steps
@@ -170,12 +180,25 @@ pub fn main(args: &[String]) -> i32 {
             let text = turn.as_str().unwrap_or("");
             let rec = Recorder::default();
             let started = Instant::now();
+            let before = agent.messages.len();
             let result = agent.ask(text, &rec, &[]);
+            // What went back and forth this turn, calls with their arguments included.
+            let messages: Vec<Value> = agent.messages[before.min(agent.messages.len())..]
+                .iter()
+                .map(|m| {
+                    let mut m = m.clone();
+                    if let Some(c) = m["content"].as_str() {
+                        m["content"] = json!(c.chars().take(400).collect::<String>());
+                    }
+                    m
+                })
+                .collect();
             let answer = rec.text.lock().unwrap().clone();
             turns.push(json!({
                 "user": text,
                 "steps": *rec.steps.lock().unwrap(),
                 "answer": answer,
+                "messages": messages,
                 "error": result.err().map(|e| e.to_string()),
                 "secs": (started.elapsed().as_secs_f64() * 10.0).round() / 10.0,
             }));

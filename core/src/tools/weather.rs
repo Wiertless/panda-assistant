@@ -50,7 +50,15 @@ pub fn format(place: &str, f: &Value) -> String {
         let label = match i {
             0 => "Today".to_string(),
             1 => "Tomorrow".to_string(),
-            _ => d["time"][i].as_str().unwrap_or("").to_string(),
+            _ => String::new(),
+        };
+        // With the weekday: asked about "Sunday" the model picked the wrong line.
+        let date = d["time"][i].as_str().unwrap_or("");
+        let day = weekday(date);
+        let label = match (label.is_empty(), day.is_empty()) {
+            (true, _) => format!("{day} {date}").trim().to_string(),
+            (false, true) => label,
+            (false, false) => format!("{label} ({day} {date})"),
         };
         lines.push(format!(
             "{label}: {}…{}°C, {}, rain {}%",
@@ -98,6 +106,19 @@ pub fn get_weather(_: &Context, args: &Args) -> ToolResult {
     Ok(format(&name, &f))
 }
 
+/// "2026-12-06" -> "Sunday".
+fn weekday(date: &str) -> String {
+    let mut p = date.split('-').filter_map(|x| x.parse::<i32>().ok());
+    let (Some(y), Some(m), Some(d)) = (p.next(), p.next(), p.next()) else {
+        return String::new();
+    };
+    glib::DateTime::from_local(y, m, d, 12, 0, 0.0)
+        .ok()
+        .and_then(|t| t.format("%A").ok())
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,7 +133,7 @@ mod tests {
         assert_eq!(
             format("Toruń, Poland", &f),
             "Toruń, Poland: now 4°C (feels like 1°C), overcast, wind 12 km/h\n\
-Today: 1…6°C, light rain, rain 70%\nTomorrow: -2…3°C, clear, rain 5%\n2026-11-20: -5…-1°C, snow, rain 40%"
+Today (Wednesday 2026-11-18): 1…6°C, light rain, rain 70%\nTomorrow (Thursday 2026-11-19): -2…3°C, clear, rain 5%\nFriday 2026-11-20: -5…-1°C, snow, rain 40%"
         );
     }
 }

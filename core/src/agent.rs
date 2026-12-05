@@ -134,6 +134,8 @@ pub fn language(text: &str) -> Option<&'static str> {
 }
 /// A tool result that is the answer itself (research): shown as written, and the turn ends.
 pub const FINAL_ANSWER: &str = "Answer for the user (shown as written): ";
+const GIVE_UP: &str = "(The tools didn't work out. Without calling any tool, tell the user in a sentence or two \
+what you found and what you couldn't do.)";
 const ANSWER_NOW: &str = "(Now answer the user from these results, in a sentence or two.)";
 const REPEATED: &str = "Error: you already tried exactly this and it failed. Don't repeat it: change the arguments, \
 look the options up with another tool, or tell the user what's wrong.";
@@ -1410,6 +1412,14 @@ impl Agent {
             {
                 return self.take_over(text, turn_start, &turn.errors, cb);
             }
+            // Refused the same failed call twice: more rounds won't change its mind.
+            let repeats = self.messages[turn_start.min(self.messages.len())..]
+                .iter()
+                .filter(|m| m["content"] == REPEATED)
+                .count();
+            if repeats >= 2 {
+                break;
+            }
             let shots: Vec<String> = std::mem::take(&mut *self.ctx.images.lock().unwrap());
             if !shots.is_empty() && self.sees_now() {
                 // Tool results are text only, so pictures follow as a message of their own.
@@ -1419,6 +1429,19 @@ impl Agent {
         }
         if self.auto_escalate && self.can_escalate() {
             return self.take_over(text, turn_start, &turn.errors, cb);
+        }
+        // Stuck with no one to hand over to: an answer without tools, so the turn
+        // doesn't end in silence (it did after eight refused repeats of read_mail).
+        if !self.cancelled() {
+            self.messages
+                .push(json!({"role": "user", "content": GIVE_UP}));
+            let (content, _) = self.stream(None, false, cb)?;
+            self.messages.pop();
+            if !content.trim().is_empty() {
+                self.messages
+                    .push(json!({"role": "assistant", "content": content}));
+                return Ok(());
+            }
         }
         cb.notice("Stopped after too many tool calls in a row.");
         Ok(())
@@ -3404,6 +3427,28 @@ mod tests {
         assert!(
             !a.active_groups.contains("settings"),
             "unused for three turns"
+        );
+    }
+
+    #[test]
+    fn a_stuck_model_with_no_one_to_hand_over_to_still_answers() {
+        let _h = temp_home();
+        let flm = FakeFlm::start(vec![
+            (200, tool_reply("broken", "{}", "c1")),
+            (200, tool_reply("broken", "{}", "c2")),
+            (200, tool_reply("broken", "{}", "c3")),
+            (200, text_reply("The tool kept failing, sorry.")),
+        ]);
+        let mut a = agent(&flm);
+        a.smarter_model = None;
+        let rec = Rec::default();
+        a.ask("use the broken tool", &rec, &[]).unwrap();
+        let reqs = flm.requests();
+        assert_eq!(reqs.len(), 4, "two refused repeats end the rounds");
+        assert!(reqs[3].get("tools").is_none_or(|t| t.is_null()));
+        assert_eq!(
+            a.messages.last().unwrap()["content"],
+            "The tool kept failing, sorry."
         );
     }
 

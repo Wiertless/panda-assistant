@@ -60,11 +60,16 @@ fn disk(path: &str) -> Option<String> {
         )
         .ok()?;
     let gib = |k: &str| info.attribute_uint64(k) / (1 << 30);
-    Some(format!(
-        "{} GiB free of {} GiB",
-        gib("filesystem::free"),
-        gib("filesystem::size")
-    ))
+    let (free, size) = (gib("filesystem::free"), gib("filesystem::size"));
+    // An image-based system's / is a read-only overlay of size 0: nothing to tell.
+    // The model read "163 GiB free of 474" as 474 free: spell out what's used.
+    (size > 0).then(|| {
+        format!(
+            "{free} GiB free, {} GiB used ({}% full), {size} GiB in all",
+            size - free.min(size),
+            (size - free.min(size)) * 100 / size
+        )
+    })
 }
 
 pub fn get_system_info(_: &Context, _: &Args) -> ToolResult {
