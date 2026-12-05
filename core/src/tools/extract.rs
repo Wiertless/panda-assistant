@@ -426,6 +426,22 @@ fn zip_list(path: &Path) -> Result<String, String> {
     ))
 }
 
+/// A PDF's text from its bytes (a PDF read from the web).
+pub fn pdf_bytes(bytes: &[u8]) -> Result<String, String> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let path = std::env::temp_dir().join(format!("assistant-{}-{nanos}.pdf", std::process::id()));
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    let text = pdf(&path);
+    let _ = std::fs::remove_file(&path);
+    let text = text?;
+    if text.trim().is_empty() {
+        return Err("the PDF has no text layer (a scan?)".into());
+    }
+    Ok(text)
+}
+
 fn pdf(path: &Path) -> Result<String, String> {
     let out = super::run::output(
         &[

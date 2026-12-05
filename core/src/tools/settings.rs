@@ -332,8 +332,8 @@ pub fn get_status(_: &Context, _: &Args) -> ToolResult {
     if let Ok(w) = run(&["nmcli", "radio", "wifi"], 5) {
         out.push(format!("wifi: {w}"));
     }
-    if let Ok(v) = run(&["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], 5) {
-        out.push(format!("volume: {v}"));
+    if let Some((pct, muted)) = volume_now() {
+        out.push(format!("volume: {pct}%{}", if muted { ", muted" } else { "" }));
     }
     if let Ok((_, cur, top)) = backlight() {
         out.push(format!(

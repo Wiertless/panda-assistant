@@ -14,6 +14,25 @@ pub fn search_everything(ctx: &Context, args: &Args) -> ToolResult {
     if q.is_empty() {
         return Err("say what to look for".into());
     }
+    if let Some(found) = everywhere(ctx, &q) {
+        return Ok(found);
+    }
+    // Every word must match, so "make you mine by charli xcx" finds nothing while the
+    // file is "1-06 Make you mine.m4a": try again with the part before "by".
+    let shorter = [" by ", " od ", " - ", " – ", " from ", " z "]
+        .iter()
+        .find_map(|sep| q.to_lowercase().find(sep).map(|i| q[..i].trim().to_string()))
+        .filter(|s| !s.is_empty());
+    if let Some(found) = shorter.as_deref().and_then(|s| everywhere(ctx, s)) {
+        return Ok(found);
+    }
+    Err(ToolError::cannot(format!(
+        "nothing about “{q}” in your calendar, mail, files or contacts"
+    )))
+}
+
+fn everywhere(ctx: &Context, q: &str) -> Option<String> {
+    let q = q.to_string();
     let arg = |k: &str| -> Args {
         [(k.to_string(), serde_json::Value::String(q.clone()))]
             .into_iter()
@@ -21,7 +40,7 @@ pub fn search_everything(ctx: &Context, args: &Args) -> ToolResult {
     };
     let searches: [(&str, Search, Args); 5] = [
         ("Calendar", personal::find_events, arg("query")),
-        ("Mail", mail::search_mail, arg("query")),
+        ("Mail", search_mail, arg("query")),
         ("Files named like it", files::find_files, arg("name")),
         (
             "Inside files",
@@ -38,17 +57,24 @@ pub fn search_everything(ctx: &Context, args: &Args) -> ToolResult {
         jobs.into_iter()
             .filter_map(|(label, j)| match j.join() {
                 Ok(Ok(r)) if !r.starts_with("No ") => {
-                    let r: String = r.chars().take(SECTION_CHARS).collect();
-                    Some(format!("## {label}\n{r}"))
+                    let mut cut: String = r.chars().take(SECTION_CHARS).collect();
+                    // At a line end, so no id in brackets is cut in half.
+                    if cut.len() < r.len()
+                        && let Some(i) = cut.rfind('\n')
+                    {
+                        cut.truncate(i);
+                        cut.push_str("\n…");
+                    }
+                    Some(format!("## {label}\n{cut}"))
                 }
                 _ => None,
             })
             .collect()
     });
-    if found.is_empty() {
-        return Err(ToolError::cannot(format!(
-            "nothing about “{q}” in your calendar, mail, files or contacts"
-        )));
-    }
-    Ok(found.join("\n\n"))
+    (!found.is_empty()).then(|| found.join("\n\n"))
+}
+
+/// The newest five, without touching search_mail's "next page" memory.
+fn search_mail(_: &Context, args: &Args) -> ToolResult {
+    mail::search(arg_str(args, "query").trim(), 0, 5)
 }

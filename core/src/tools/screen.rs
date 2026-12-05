@@ -346,7 +346,20 @@ pub fn read_window(ctx: &Context, args: &Args) -> ToolResult {
     if let Some(show) = &ctx.show_window {
         show();
     }
-    result
+    // Chromium browsers (Helium) and Zed share no text with accessibility, so they
+    // never show up here: 6 of 8 calls ended at "No window is focused". Look instead.
+    match result {
+        Ok(r) if r.starts_with("No window is focused") || r.starts_with("No window matches") => {
+            super::system_actions::look_at_screen(ctx, args).map(|seen| {
+                format!(
+                    "That window doesn't share its text (Chromium browsers and Zed don't), so \
+                     here is a screenshot instead. {seen} If the window isn't on screen, ask the \
+                     user to bring it up."
+                )
+            })
+        }
+        other => other,
+    }
 }
 
 fn read(app_name: &str, skip_pid: u32) -> ToolResult {

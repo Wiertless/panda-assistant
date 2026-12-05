@@ -138,6 +138,30 @@ pub fn calculate(_: &Context, args: &Args) -> ToolResult {
 /// Reads numbers, the operators + - * / ^, brackets, and % after a number
 /// (15% = 0.15); also "×", "÷" and a decimal comma.
 pub fn eval_expr(text: &str) -> Result<f64, ToolError> {
+    // Units and currencies stuck to numbers ("5070pln * 98 / 100", "12 zł", "€5") go;
+    // words between two numbers ("15 procent z 240") stay an error, not 15240.
+    let mut bare = String::new();
+    let mut word = String::new();
+    for c in text.chars().chain([' ']) {
+        if c.is_alphabetic() || matches!(c, '$' | '€' | '£') {
+            word.push(c);
+            continue;
+        }
+        if !word.is_empty() {
+            bare.push_str(if word == "x" { "x" } else { "§" });
+            word.clear();
+        }
+        bare.push(c);
+    }
+    let squeezed: String = bare.chars().filter(|c| !c.is_whitespace()).collect();
+    if regex::Regex::new(r"[\d.,]§+[\d.,]").unwrap().is_match(&squeezed) {
+        return Err(format!(
+            "can't read “{}”: write it with numbers and + - * / % only",
+            text.trim()
+        )
+        .into());
+    }
+    let text = bare.replace('§', "");
     let t: Vec<char> = text
         .chars()
         .map(|c| match c {
@@ -389,6 +413,10 @@ mod tests {
         assert!(eval_expr("2 +").is_err());
         assert!(eval_expr("(1 + 2").is_err());
         assert!(eval_expr("rm -rf").is_err());
+        assert_eq!(v("5070pln * 98 / 100"), 4968.6);
+        assert_eq!(v("12 zł + €3"), 15.0);
+        assert_eq!(v("2 x 3"), 6.0);
+        assert!(eval_expr("15 procent z 240").is_err(), "not 15240");
         let a: Args =
             serde_json::from_value(serde_json::json!({"expression": "0.1 + 0.2"})).unwrap();
         assert_eq!(

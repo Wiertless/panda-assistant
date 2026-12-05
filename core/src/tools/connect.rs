@@ -672,7 +672,7 @@ pub fn media_control(_: &Context, args: &Args) -> ToolResult {
     let action = arg_str(args, "action")
         .trim()
         .to_lowercase()
-        .replace(['-', ' '], "_");
+        .replace(['-', ' ', '/'], "_");
     let action = if action.is_empty() {
         "status".to_string()
     } else {
@@ -695,10 +695,18 @@ pub fn media_control(_: &Context, args: &Args) -> ToolResult {
         "stop" => "Stop",
         _ => {
             return Err(
-                "action must be play, pause, play_pause, next, previous, stop or status".into(),
+                "action must be play, pause, play_pause, next_track, previous_track, stop or status"
+                    .into(),
             );
         }
     };
+    if all.is_empty() && matches!(method, "Play" | "PlayPause") {
+        // 15 of 38 "play" calls failed here: nothing to resume, the user wants music.
+        return Err(ToolError::cannot(
+            "no music or video player is running, so there is nothing to resume. To start music, \
+             call play_music with the song, album or artist the user wants",
+        ));
+    }
     let player = choose_player(&all, &arg_str(args, "player"))?;
     dbus_call(
         false,

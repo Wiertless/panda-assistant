@@ -565,6 +565,17 @@ pub fn search_mail(_: &Context, args: &Args) -> ToolResult {
         *last = Some((query.to_string(), skip + count, std::time::Instant::now()));
         skip
     };
+    search(query, skip, count)
+}
+
+/// Page `skip`.. of the mail matching `query` (all of it when empty), newest first.
+pub fn search(query: &str, skip: usize, count: usize) -> ToolResult {
+    // Only words go into the IMAP command: no quotes, backslashes or line breaks.
+    let query: String = query
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\\' | '\r' | '\n'))
+        .collect();
+    let query = query.trim();
     let want = skip + count;
     let bytes = if count > PER_PAGE { 1500 } else { 3000 };
     let mut found = vec![];

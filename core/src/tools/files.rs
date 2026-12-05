@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use gio::prelude::*;
 
 use crate::paths::home;
-use crate::tool::{Args, Context, ToolError, ToolResult, arg_str};
+use crate::tool::{Args, Context, ToolError, ToolResult, arg_count, arg_str};
 
 const USER_DIRS: [(&str, glib::UserDirectory); 8] = [
     ("desktop", glib::UserDirectory::Desktop),
@@ -247,10 +247,13 @@ fn mtime(meta: &fs::Metadata) -> u64 {
 
 pub fn list_folder(_: &Context, args: &Args) -> ToolResult {
     let raw = arg_str(args, "path");
-    let folder = home_path(if raw.is_empty() { "~" } else { &raw }, true)?;
+    // The model has written "Screenshots | sort_by_date desc limit 10" as a path.
+    let raw = raw.split('|').next().unwrap_or_default().trim();
+    let folder = home_path(if raw.is_empty() { "~" } else { raw }, true)?;
     if !folder.is_dir() {
         return Err(format!("{} isn't a folder", short(&folder)).into());
     }
+    let max = arg_count(args, 60, 200);
     let mut entries: Vec<(bool, String, Option<fs::Metadata>)> = fs::read_dir(&folder)
         .map_err(|e| e.to_string())?
         .flatten()
@@ -258,9 +261,18 @@ pub fn list_folder(_: &Context, args: &Args) -> ToolResult {
         .filter(|(n, _)| !n.starts_with('.'))
         .map(|(n, e)| (e.path().is_dir(), n, e.metadata().ok()))
         .collect();
-    entries.sort_by_key(|a| (!a.0, a.1.to_lowercase()));
-    let mut lines = vec![format!("{} ({} items):", short(&folder), entries.len())];
-    for (is_dir, name, meta) in entries.iter().take(60) {
+    // Folders by name, then files newest first: "the latest screenshot" is at the
+    // top, not buried under years of older files sorted by name.
+    entries.sort_by_key(|a| {
+        let newest_first = if a.0 { 0 } else { u64::MAX - a.2.as_ref().map_or(0, mtime) };
+        (!a.0, newest_first, a.1.to_lowercase())
+    });
+    let mut lines = vec![format!(
+        "{} ({} items; folders, then files newest first):",
+        short(&folder),
+        entries.len()
+    )];
+    for (is_dir, name, meta) in entries.iter().take(max) {
         match (is_dir, meta) {
             (true, _) => lines.push(format!("{name}/")),
             (false, Some(m)) => {
@@ -269,8 +281,8 @@ pub fn list_folder(_: &Context, args: &Args) -> ToolResult {
             _ => {}
         }
     }
-    if entries.len() > 60 {
-        lines.push(format!("… and {} more", entries.len() - 60));
+    if entries.len() > max {
+        lines.push(format!("… and {} more", entries.len() - max));
     }
     Ok(lines.join("\n"))
 }
@@ -603,7 +615,15 @@ mod tests {
         assert!(found.starts_with("~/Projects/app/notes.txt ("), "{found}");
         let listing =
             list_folder(&Context::default(), &args(json!({"path": "Projects/app"}))).unwrap();
-        assert!(listing.starts_with("~/Projects/app (1 items):\nnotes.txt  (5 B, "));
+        assert!(listing.starts_with(
+            "~/Projects/app (1 items; folders, then files newest first):\nnotes.txt  (5 B, "
+        ));
+        let piped = list_folder(
+            &Context::default(),
+            &args(json!({"path": "Projects/app | sort_by_date desc limit 10"})),
+        )
+        .unwrap();
+        assert_eq!(piped, listing);
         assert_eq!(size(1536), "1.5 KB");
     }
 

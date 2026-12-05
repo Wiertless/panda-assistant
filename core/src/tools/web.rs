@@ -16,6 +16,7 @@ use crate::tool::{Args, Context, ToolError, ToolResult, arg_str};
 
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) Panda-Assistant";
 const MAX_PAGE_BYTES: u64 = 2_000_000;
+const MAX_PDF_BYTES: u64 = 40_000_000;
 const MAX_RESULTS: usize = 5;
 const SNIPPET_CHARS: usize = 220;
 const PAGE_CHARS: usize = 3000;
@@ -47,6 +48,13 @@ fn host(url: &str) -> String {
 }
 
 pub fn fetch(url: &str, form: Option<&str>) -> Result<(String, String), ToolError> {
+    let (bytes, ctype) = fetch_bytes(url, form)?;
+    Ok((String::from_utf8_lossy(&bytes).into_owned(), ctype))
+}
+
+/// The body as bytes and its Content-Type. PDFs may be bigger than pages (an arXiv
+/// paper is a few MB) and are useless cut short.
+pub fn fetch_bytes(url: &str, form: Option<&str>) -> Result<(Vec<u8>, String), ToolError> {
     let a = agent();
     let resp = match form {
         Some(body) => a
@@ -72,13 +80,14 @@ pub fn fetch(url: &str, form: Option<&str>) -> Result<(String, String), ToolErro
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
+    let max = if ctype.contains("pdf") { MAX_PDF_BYTES } else { MAX_PAGE_BYTES };
     let mut bytes = vec![];
     resp.into_body()
         .into_reader()
-        .take(MAX_PAGE_BYTES)
+        .take(max)
         .read_to_end(&mut bytes)
         .map_err(|e| ToolError(format!("couldn't read {}: {e}", host(url))))?;
-    Ok((String::from_utf8_lossy(&bytes).into_owned(), ctype))
+    Ok((bytes, ctype))
 }
 
 pub fn url_encode(s: &str) -> String {
@@ -425,7 +434,15 @@ pub fn page_text(html: &str) -> (String, String) {
 /// (title, readable text) of a web page, cut to about `max_chars`.
 pub fn read_page(url: &str, max_chars: usize) -> Result<(String, String), ToolError> {
     let url = check_url(url)?;
-    let (body, ctype) = fetch(&url, None)?;
+    let (bytes, ctype) = fetch_bytes(&url, None)?;
+    if ctype.contains("pdf") || bytes.starts_with(b"%PDF") {
+        let mut text = super::extract::pdf_bytes(&bytes).map_err(ToolError)?;
+        if text.chars().count() > max_chars {
+            text = format!("{} […]", text.chars().take(max_chars).collect::<String>());
+        }
+        return Ok((String::new(), text));
+    }
+    let body = String::from_utf8_lossy(&bytes).into_owned();
     let head = body
         .trim_start()
         .chars()
